@@ -27,6 +27,9 @@ class SaleStatusError extends Error {
   constructor(code, status = 400) { super(code); this.code = code; this.status = status; }
 }
 const fail = (code, status) => { throw new SaleStatusError(code, status); };
+// Firestore contention (two presses at once) aborts one transaction without writing anything; it is run again, as the
+// shop's other transactions are (server/coffee-subscription-records.js). Loaded when used, after both modules are ready.
+const retryOnContention = (run) => require("./coffee-subscription-records").retryOnContention(run);
 const integer = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
 
 const controlledSkus = (catalog = CATALOG) => Object.keys(catalog).filter((sku) => catalog[sku]?.saleControl);
@@ -100,7 +103,8 @@ async function setStatus(db, { sku, status, requestId, actor }, { now = Date.now
   if (!ACTOR_RE.test(String(actor || ""))) fail("FORBIDDEN", 403);
   const ref = db.collection(COLLECTION).doc(sku);
   const logRef = db.collection(LOG_COLLECTION).doc(requestId);
-  return db.runTransaction(async (tx) => {
+  // Retried when Firestore aborts it for contention (two presses at once): the request id makes a retry harmless.
+  return retryOnContention(() => db.runTransaction(async (tx) => {
     const [log, snap, stock] = await Promise.all([tx.get(logRef), tx.get(ref), tx.get(stockRef(db, sku))]);
     if (log.exists) {
       const previous = log.data() || {};
@@ -116,7 +120,7 @@ async function setStatus(db, { sku, status, requestId, actor }, { now = Date.now
     tx.set(ref, { status, updatedAt: at, updatedBy: actor });
     tx.create(logRef, { sku, status, before, actor, at, stock: counts });
     return { sku, status, before, applied: before !== status };
-  });
+  }));
 }
 
 // Roasted bags of a product under sale control, entered by staff after the roast (stock_in). Creates the stock record
@@ -128,7 +132,8 @@ async function registerRoastedStock(db, { sku, quantity, requestId, actor }, { n
   if (!REQUEST_RE.test(String(requestId || ""))) fail("INVALID_REQUEST_ID");
   if (!ACTOR_RE.test(String(actor || ""))) fail("FORBIDDEN", 403);
   const recordRef = db.collection(ADJUSTMENTS).doc(requestId);
-  return db.runTransaction(async (tx) => {
+  // Retried when Firestore aborts it for contention (two presses at once): the request id makes a retry harmless.
+  return retryOnContention(() => db.runTransaction(async (tx) => {
     const [record, snap] = await Promise.all([tx.get(recordRef), tx.get(stockRef(db, sku))]);
     if (record.exists) {
       const previous = record.data() || {};
@@ -150,7 +155,7 @@ async function registerRoastedStock(db, { sku, quantity, requestId, actor }, { n
     tx.create(recordRef, { sku, action: "stock_in", quantity, actor, requestId, before, after, remaining: after.ready - after.held,
       channel: "shop-admin-roasted", createdAt: at });
     return { sku, applied: true, remaining: after.ready - after.held };
-  });
+  }));
 }
 
 // The admin page's list: every product under sale control, its status and its stock.
