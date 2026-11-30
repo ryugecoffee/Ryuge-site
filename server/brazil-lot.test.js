@@ -106,11 +106,15 @@ test("sold out (CEO 2026-11-22): both Brazil products are refused before any pay
   const fs = require("node:fs");
   const source = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
   const route = source.slice(source.indexOf('app.post("/create-payment-intent"'), source.indexOf('app.post("/calc-shipping"'));
-  const quoted = route.indexOf("quote = quoteRequest(req.body);");
+  const quoted = route.indexOf("quote = quoteRequest(req.body, await saleStatus.cartCatalog(db, req.body?.items));");
   assert.ok(quoted > 0);
   assert.ok(quoted < route.indexOf("inventory.reserve("), "quoted before stock is held");
   assert.ok(quoted < route.indexOf("paymentIntents.create("), "quoted before Stripe");
-  assert.match(source, /function quoteRequest\(body\) \{\n\s+return quoteOrder\(body\?\.items, \{/, "the server never passes a catalogue of its own");
+  // The only catalogue the server passes is the selling one (server/sale-status.js), which changes products under sale
+  // control only: the Brazil products are not among them, so they stay refused.
+  assert.match(source, /function quoteRequest\(body, catalog\) \{\n\s+return quoteOrder\(body\?\.items, \{/);
+  const sale = require("./sale-status");
+  for (const id of [ZEN, REGULAR]) assert.equal(sale.isControlled(id), false, id);
 });
 
 test("two SKUs: only the promotional Brazil is limited to 2, and an order records which one was bought", () => {

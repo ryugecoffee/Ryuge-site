@@ -22,7 +22,10 @@ const { validTransfer, previewFeaturedTransfer, applyFeaturedTransfer, LOG_COLLE
 
 const SKU = "enma-featured-quequesques";
 const GUATEMALA = "enma-quequesques";
-const PERU = "enma-andes-blue";
+const PERU = "enma-andes-blue"; // regular light roast: sold out since 2026-11-30 (its bags moved to 禅の深煎り（ペルー）)
+// A regular coffee on sale, ¥1,500 like Peru was, for the examples below.
+const JIMMA = "enma-jimma";
+const ZEN_PERU = "enma-zen-andes-blue";
 const ZEN = "enma-zen-dark-roast";
 const AMARELO = "enma-amarelo-bourbon";
 const LABEL = { ja: "今、飲んでほしい珈琲", en: "Coffee We Recommend Now", es: "El café que recomendamos ahora" };
@@ -71,7 +74,9 @@ test("server: the featured SKU at ¥1,000 with the 2-bag limit; regular Guatemal
   assert.deepEqual([f.price, f.contentG, f.kind, f.flatMail, f.availableForSale, f.managedStock, f.requiresInventory, f.promo], [1000, 100, "beans", true, true, true, true, true]);
   assert.equal(f.lot, undefined, "no shared lot");
   assert.deepEqual([CATALOG[GUATEMALA].availableForSale, CATALOG[GUATEMALA].promo], [false, undefined], "the same beans are not sold twice");
-  assert.deepEqual([CATALOG[PERU].price, CATALOG[PERU].availableForSale, CATALOG[PERU].promo], [1500, true, undefined], "Peru: regular, no limit");
+  assert.deepEqual([CATALOG[JIMMA].price, CATALOG[JIMMA].availableForSale, CATALOG[JIMMA].promo], [1500, true, undefined], "a regular coffee: no limit");
+  assert.deepEqual([CATALOG[PERU].price, CATALOG[PERU].availableForSale, CATALOG[PERU].promo], [1500, false, undefined], "Peru light roast: sold out");
+  assert.deepEqual([CATALOG[ZEN_PERU].price, CATALOG[ZEN_PERU].availableForSale, CATALOG[ZEN_PERU].promo, CATALOG[ZEN_PERU].lot], [1000, true, undefined, undefined], "禅の深煎り（ペルー）: no limit, no lot");
   assert.deepEqual([CATALOG[AMARELO].price, CATALOG[AMARELO].availableForSale], [1300, false]);
   assert.deepEqual([CATALOG[ZEN].availableForSale, CATALOG[ZEN].promo, CATALOG[ZEN].lot], [false, true, "brazil-amarelo-bourbon"], "kept for its orders, never sold");
   for (const id of Object.keys(BASE_CATALOG)) if (id !== GUATEMALA) assert.deepEqual(CATALOG[id], BASE_CATALOG[id], `${id} unchanged`);
@@ -85,9 +90,9 @@ test("payment amount (Stripe PaymentIntent = quoteOrder) and the order record: �
   assert.equal(quoteOrder([{ id: SKU, quantity: 1 }], { prefecture: "沖縄県" }).total, 1250);
   assert.equal(quoteOrder([{ id: SKU, quantity: 2 }], { prefecture: "北海道" }).total, 2000 + 250);
   assert.throws(() => quoteOrder([{ id: SKU, quantity: 3 }], { prefecture: "東京都" }), (e) => e instanceof QuoteError && e.code === "PROMO_LIMIT");
-  // Peru is not limited: 2 featured + 3 Peru is fine (5 bags by Yu-Pack, Tokyo ¥250).
-  assert.equal(quoteOrder([{ id: SKU, quantity: 2 }, { id: PERU, quantity: 3 }], { prefecture: "東京都" }).total, 2000 + 4500 + 250);
-  assert.equal(quoteOrder([{ id: PERU, quantity: 4 }], { prefecture: "東京都" }).total, 6000 + 250);
+  // A regular coffee is not limited: 2 featured + 3 Jimma is fine (5 bags by Yu-Pack, Tokyo ¥250).
+  assert.equal(quoteOrder([{ id: SKU, quantity: 2 }, { id: JIMMA, quantity: 3 }], { prefecture: "東京都" }).total, 2000 + 4500 + 250);
+  assert.equal(quoteOrder([{ id: JIMMA, quantity: 4 }], { prefecture: "東京都" }).total, 6000 + 250);
   assert.equal(quoteOrder([{ id: SKU, quantity: 2 }], { countryCode: "TW" }).subtotal, 2000);
   // Regular Guatemala, the Brazil products or an unknown featured SKU: refused before any payment.
   for (const cart of [[{ id: GUATEMALA, quantity: 1 }], [{ id: SKU, quantity: 1 }, { id: GUATEMALA, quantity: 1 }], [{ id: ZEN, quantity: 1 }], [{ id: AMARELO, quantity: 1 }]]) {
@@ -105,14 +110,14 @@ test("2 bags per customer in total: earlier featured coffees and 禅の深煎り
     [`inventory/${SKU}`]: { ready: 10, held: 0, sold: 0 },
     [`inventory/${ZEN}`]: { ready: 5, held: 0, sold: 0 },
     "inventory/enma-featured-andes-blue": { ready: 5, held: 0, sold: 0 },
-    [`inventory/${PERU}`]: { ready: 10, held: 0, sold: 0 },
+    [`inventory/${JIMMA}`]: { ready: 10, held: 0, sold: 0 },
   });
   // Hanako bought 2 禅の深煎り before (the earlier recommendation): no featured bag any more, by e-mail or by address.
   await paid(db, [{ id: ZEN, quantity: 2 }], claim(hanako, 2), "pi_zen_past");
   await assert.rejects(reserve(db, [{ id: SKU, quantity: 1 }], null, claim(hanako, 1)), /PROMO_CUSTOMER_LIMIT/);
   await assert.rejects(reserve(db, [{ id: SKU, quantity: 1 }], null, claim({ ...hanako, email: "other@example.com" }, 1)), /PROMO_CUSTOMER_LIMIT/);
-  // Peru is a regular coffee: no claim, so she can still buy it.
-  const peruItems = priceItems([{ id: PERU, quantity: 3 }]);
+  // Jimma is a regular coffee: no claim, so she can still buy it.
+  const peruItems = priceItems([{ id: JIMMA, quantity: 3 }]);
   assert.equal(peruItems.some((item) => item.promo), false);
   assert.ok(await reserve(db, managedItems(peruItems)));
   // Taro bought 1 bag of an earlier featured coffee (Peru, when it was featured): 1 more featured bag, not 2.
@@ -166,12 +171,16 @@ test("store: Guatemala featured top left; Peru regular without the badge; 禅の
   assert.deepEqual([first.promo, first.isSoldOut, first.comingSoon, first.requiresInventory], [true, false, false, true]);
   for (const key of ["title", "roast", "origin", "process", "flavorNotes", "image", "notice"]) assert.deepEqual(first[key], byId[GUATEMALA][key], key);
   assert.equal(first.roast.ja, "浅煎り");
-  // One badge only, and each coffee once.
-  assert.deepEqual(listed.filter((p) => p.promotion?.active).map((p) => p.id), [SKU]);
+  // The slot's label once (and 禅の深煎り（ペルー）'s own 「季節のおすすめ」), each coffee once.
+  assert.deepEqual(listed.filter((p) => p.promotion?.active).map((p) => p.id), [SKU, ZEN_PERU]);
+  assert.deepEqual(listed.filter((p) => p.promotion?.label?.ja === LABEL.ja).map((p) => p.id), [SKU]);
   assert.deepEqual([byId[GUATEMALA].hidden, byId[GUATEMALA].featuredAs], [true, SKU]);
   assert.ok(!listed.some((p) => p.id === GUATEMALA), "not shown on the regular shelf too");
+  // 2026-11-30: the Peru light roast is listed sold out; 禅の深煎り（ペルー） is second, with its own 「季節のおすすめ」 label.
   const peru = listed.find((p) => p.id === PERU);
-  assert.deepEqual([peru.priceNumber, peru.promo, peru.promotion, peru.isSoldOut, peru.roast.ja], [1500, undefined, undefined, false, "浅煎り"]);
+  assert.deepEqual([peru.priceNumber, peru.promo, peru.promotion, peru.isSoldOut, peru.roast.ja], [1500, undefined, undefined, true, "浅煎り"]);
+  const zenPeru = listed[1];
+  assert.deepEqual([zenPeru.id, zenPeru.priceNumber, zenPeru.promo, zenPeru.isSoldOut, zenPeru.roast.ja, zenPeru.promotion.label.ja], [ZEN_PERU, 1000, undefined, false, "深煎り", "季節のおすすめ"]);
   assert.ok(!listed.some((p) => p.id === ZEN), "禅の深煎り is not listed");
   assert.deepEqual([byId[ZEN].hidden, byId[ZEN].isSoldOut], [true, true], "kept only for past orders' names");
   const amarelo = listed.find((p) => p.id === AMARELO);
@@ -192,10 +201,10 @@ test("store: Guatemala featured top left; Peru regular without the badge; 禅の
 });
 
 test("changing the coffee is one setting; settings that would mix with lots, sold-out or other prices are refused", () => {
-  // Example: Peru in the slot instead. Its own SKU at ¥1,000 with the limit; Guatemala back on the regular shelf.
-  const { catalog, featured } = withFeatured(BASE_CATALOG, { ...CONFIG, product: PERU });
-  assert.equal(featured.sku, "enma-featured-andes-blue");
-  assert.deepEqual([catalog["enma-featured-andes-blue"].price, catalog["enma-featured-andes-blue"].promo, catalog[PERU].availableForSale], [1000, true, false]);
+  // Example: Jimma in the slot instead. Its own SKU at ¥1,000 with the limit; Guatemala back on the regular shelf.
+  const { catalog, featured } = withFeatured(BASE_CATALOG, { ...CONFIG, product: JIMMA });
+  assert.equal(featured.sku, "enma-featured-jimma");
+  assert.deepEqual([catalog["enma-featured-jimma"].price, catalog["enma-featured-jimma"].promo, catalog[JIMMA].availableForSale], [1000, true, false]);
   assert.deepEqual([catalog[GUATEMALA].price, catalog[GUATEMALA].availableForSale], [1000, true]);
   assert.equal(catalog[SKU], undefined, "the earlier featured SKU is no longer sold");
   // The roast is not fixed: it is whatever the coffee is.
@@ -250,7 +259,7 @@ test("stock transfer: no other moves are possible", () => {
   ok({ from: SKU, to: GUATEMALA, quantity: 1 });
   ok({ from: "enma-featured-andes-blue", to: PERU, quantity: 1 }); // an earlier featured SKU can always give its bags back
   no({ from: "enma-jimma", to: SKU, quantity: 1 });
-  no({ from: PERU, to: "enma-featured-andes-blue", quantity: 1 }, "not the coffee featured now");
+  no({ from: JIMMA, to: "enma-featured-jimma", quantity: 1 }, "not the coffee featured now");
   no({ from: SKU, to: "enma-jimma", quantity: 1 });
   no({ from: ZEN, to: "enma-featured-zen-dark-roast", quantity: 1 });
   no({ from: "enma-featured-nope", to: "enma-nope", quantity: 1 });
@@ -296,7 +305,7 @@ test("the CEO-approved first stock (PR #43): all free regular Guatemala bags, at
   assert.deepEqual([stock(done, GUATEMALA).ready, stock(done, SKU).ready], [5, 10]);
   assert.equal(done.store.get(`${LOG_COLLECTION}/approved-2026-11-22-quequesques-initial`).status, "skipped");
   // After the coffee in the slot changes, the old entry never runs.
-  const rotated = withFeatured(BASE_CATALOG, { ...CONFIG, product: PERU }).featured;
+  const rotated = withFeatured(BASE_CATALOG, { ...CONFIG, product: JIMMA }).featured;
   const later = fakeFirestore({ [`inventory/${GUATEMALA}`]: { ready: 15, held: 0, sold: 0 } });
   assert.equal((await applyApprovedTransfers(later, { featured: rotated }))[0].reason, "NOT_CURRENT_SETTING");
   assert.deepEqual(stock(later, GUATEMALA).ready, 15);

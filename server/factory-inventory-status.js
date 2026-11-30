@@ -28,6 +28,8 @@ const of = require("./order-fulfillment");
 const initialStock = require("./initial-stock");
 const featuredStock = require("./featured-stock");
 const { LOW_STOCK } = require("./store-events");
+const saleStatus = require("./sale-status");
+const productTransfers = require("./product-transfers");
 
 const DEFAULT_LOW = LOW_STOCK; // the shop's own "low stock" level (stock.low notices)
 const MAX_LOW = 20;
@@ -230,7 +232,7 @@ async function status(db, { lowThreshold = DEFAULT_LOW, now = Date.now(), invent
   const managed = Object.keys(catalog).filter((sku) => catalog[sku].managedStock === true);
   const catalogLots = [...new Set(managed.map((sku) => catalog[sku].lot).filter(Boolean))];
   const doc = (name, id) => db.collection(name).doc(id).get();
-  const [stockSnaps, lotSnaps, featuredSnaps, reservationSnaps, preparingSnaps, contractSnaps, recentSnaps, orderSnaps, adjustments, names] = await Promise.all([
+  const [stockSnaps, lotSnaps, featuredSnaps, reservationSnaps, preparingSnaps, contractSnaps, recentSnaps, orderSnaps, adjustments, names, sales, flags, moves] = await Promise.all([
     Promise.all(managed.map((sku) => doc("inventory", sku))),
     Promise.all(catalogLots.map((lot) => doc("inventoryLots", lot))),
     // Featured SKUs of earlier featured coffees keep their own records (bags not moved back stay there).
@@ -243,6 +245,10 @@ async function status(db, { lowThreshold = DEFAULT_LOW, now = Date.now(), invent
     db.collection(of.ORDERS).orderBy("paidAt", "desc").limit(MAX_ORDERS).get(),
     recentAdjustments(db),
     of.productNames(),
+    // 販売中・売り切れ・COMING SOON as staff set it (server/sale-status.js); null if it cannot be read (then: not sold).
+    saleStatus.readStatuses(db, { catalog }).catch(() => null),
+    saleStatus.storefrontFlags().catch(() => null),
+    productTransfers.transferStatus(db).catch(() => null),
   ]);
   const stock = Object.fromEntries(managed.map((sku, i) => [sku, countsOf(stockSnaps[i])]));
   for (const d of featuredSnaps.docs) if (!(d.id in stock) && sourceOfFeaturedSku(d.id)) stock[d.id] = countsOf(d);
@@ -265,9 +271,14 @@ async function status(db, { lowThreshold = DEFAULT_LOW, now = Date.now(), invent
     const lot = p?.lot || null;
     const c = stock[sku];
     const available = lot ? Math.min(left(c), left(lots[lot])) : left(c);
-    const forSale = p?.availableForSale === true;
+    // A product under sale control is for sale only while staff have it 販売中 (as checkout decides).
+    const controlled = saleStatus.isControlled(sku, catalog);
+    const sale = controlled ? sales?.[sku]?.status ?? null : null;
+    const forSale = controlled ? sale === "on_sale" : p?.availableForSale === true;
+    // storefront: what the store shows now (the same rules as the store page and the admin page).
     return { sku, name: name(sku), kind: p?.kind || "beans", forSale, featured: p ? p.featured === true : true, lot,
-      ready: c ? c.ready : 0, held: c ? c.held : 0, sold: c ? c.sold : 0, available, state: stateOf({ forSale, available }, lowThreshold) };
+      ready: c ? c.ready : 0, held: c ? c.held : 0, sold: c ? c.sold : 0, available, state: stateOf({ forSale, available }, lowThreshold),
+      saleStatus: controlled ? sale || "unknown" : null, storefront: flags ? saleStatus.storefrontState({ sku, flags, sale, available, catalog, inventoryEnabled }) : "unknown" };
   });
   const lotRows = Object.keys(lots).map((lot) => {
     const c = lots[lot];
@@ -297,6 +308,10 @@ async function status(db, { lowThreshold = DEFAULT_LOW, now = Date.now(), invent
   const testContracts = contracts.filter((c) => c.livemode !== true).length;
   const testOrders = openOrders.filter((o) => o.livemode !== true).length;
   if (testContracts || testOrders) notes.push(`テストモードの記録を含みます（定期便の契約 ${testContracts}件、未発送の通常注文 ${testOrders}件）。`);
+  for (const t of moves || []) {
+    if (t.waiting > 0) notes.push(`承認済みの在庫移管 ${t.from} → ${t.to}：${t.moved}袋移動済み、残り${t.waiting}袋は決済中・発送準備中の袋が戻りしだい自動で移動します（5分ごと）。`);
+  }
+  if (!sales) notes.push("販売状態（販売中・売り切れ・COMING SOON）を読めませんでした。販売状態管理の商品は、読めるまで販売されません。");
   notes.push(...NOTES);
 
   return {
@@ -304,6 +319,8 @@ async function status(db, { lowThreshold = DEFAULT_LOW, now = Date.now(), invent
     items,
     lots: lotRows,
     adjustments,
+    // Approved moves between products of the same beans (server/product-transfers.js): moved, still waiting.
+    transfers: moves || [],
     subscriptions: sub.value,
     openOrders: { count: openOrders.length, oldestPaidAt: oldest === undefined ? null : new Date(oldest).toISOString() },
     checks: { ok: findings.length === 0, findings, notes },

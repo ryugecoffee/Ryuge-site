@@ -120,6 +120,12 @@ on:
       - 'src/lib/storeAccess.js'
       - 'src/pages/AccessSection.jsx'
       - 'server/store-page.test.js'
+      # 販売中・売り切れ・COMING SOON, and stock moved between products of the same beans (2026-11-30)
+      - 'server/sale-status*'
+      - 'server/product-transfers.js'
+      - 'src/components/ProductSalesPanel.jsx'
+      - 'docs/product-sale-status.md'
+      - 'src/lib/saleState.js'
 permissions:
   contents: read
 jobs:
@@ -159,6 +165,8 @@ jobs:
           node --check server/rate-limit.js
           node --check server/featured.js
           node --check server/featured-stock.js
+          node --check server/sale-status.js
+          node --check server/product-transfers.js
       - name: Install site dependencies
         run: npm ci
       - name: Install payment server dependencies
@@ -176,6 +184,7 @@ jobs:
           src/lib/coffeeSubscriptionAccount.js src/lib/coffeeSubscriptionTerms.js src/pages/SubscriptionApplyPage.jsx src/pages/SubscriptionManagePage.jsx
           src/lib/subscriptionShippingAdmin.js src/pages/SubscriptionShippingAdminPage.jsx src/lib/cartExpiry.js src/components/CartExpiryNotice.jsx
           server/featured.js server/featured-stock.js src/productData.js api/coffee-concierge.js
+          server/sale-status.js server/product-transfers.js src/components/ProductSalesPanel.jsx src/lib/saleState.js src/lib/seo.js
           src/components/StoreStory.jsx src/lib/siteLinks.js src/lib/storeAccess.js src/pages/AccessSection.jsx src/App.jsx
           server/*.test.js
       - name: Build site preview
@@ -191,7 +200,7 @@ jobs:
         run: >
           npx --yes firebase-tools@13.35.1 emulators:exec --only firestore
           --project demo-ryuge-inventory
-          "node --test --test-concurrency=1 server/inventory-firestore-emulator.test.js server/coffee-subscription-emulator.test.js server/coffee-subscription-fulfillment-emulator.test.js server/order-fulfillment-emulator.test.js server/factory-store-ops-emulator.test.js"
+          "node --test --test-concurrency=1 server/inventory-firestore-emulator.test.js server/coffee-subscription-emulator.test.js server/coffee-subscription-fulfillment-emulator.test.js server/order-fulfillment-emulator.test.js server/factory-store-ops-emulator.test.js server/sale-status-emulator.test.js"
       # Factory orders and shipping, notices (2026-11-22): their own step, so the unit test list above stays as it is.
       - name: Unit tests (Factory store operations and notices)
         run: node --test server/factory-store-ops.test.js
@@ -204,3 +213,6 @@ jobs:
       # The store page (2026-11-30): its own step, so the lists above stay as they are.
       - name: Unit tests (store page)
         run: node --test server/store-page.test.js
+      # 販売中・売り切れ・COMING SOON and the Peru stock move (2026-11-30): its own step, so the lists above stay as they are.
+      - name: Unit tests (sale status and product stock transfers)
+        run: node --test server/sale-status.test.js

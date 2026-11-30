@@ -328,17 +328,23 @@ test("inventory.status: the numbers, the 定期便 needs and open orders, withou
   const [status, answer] = await call({ op: "inventory.status" });
   assert.equal(status, 200);
   assert.doesNotMatch(JSON.stringify(answer), PERSONAL_DATA, "no name, email, phone or address");
-  assert.deepEqual(Object.keys(answer).sort(), ["adjustments", "asOf", "checks", "items", "lots", "ok", "openOrders", "subscriptions"]);
+  assert.deepEqual(Object.keys(answer).sort(), ["adjustments", "asOf", "checks", "items", "lots", "ok", "openOrders", "subscriptions", "transfers"]);
   assert.equal(answer.asOf, new Date(NOW).toISOString());
   const item = (sku) => answer.items.find((i) => i.sku === sku);
   assert.deepEqual(item("enma-jimma"), { sku: "enma-jimma", name: "閻魔　エチオピア ジンマ", kind: "beans", forSale: true, featured: false, lot: null,
-    ready: 12, held: 1, sold: 2, available: 11, state: "in_stock" });
+    ready: 12, held: 1, sold: 2, available: 11, state: "in_stock", saleStatus: null, storefront: "on_sale" });
   assert.deepEqual([item("enma-featured-quequesques").featured, item("enma-featured-quequesques").forSale, item("enma-featured-quequesques").available], [true, true, 13]);
   assert.deepEqual([item("enma-quequesques").featured, item("enma-quequesques").state, item("enma-quequesques").available], [false, "not_for_sale", 4],
     "the featured coffee's regular product is off sale meanwhile; its own stock is kept apart");
   assert.equal(item("enma-featured-quequesques").name, item("enma-quequesques").name, "the same product name");
   assert.deepEqual(item("enma-featured-andes-blue"), { sku: "enma-featured-andes-blue", name: "閻魔　ペルー アンデスブルー", kind: "beans", forSale: false, featured: true,
-    lot: null, ready: 2, held: 0, sold: 5, available: 2, state: "not_for_sale" });
+    lot: null, ready: 2, held: 0, sold: 5, available: 2, state: "not_for_sale", saleStatus: null, storefront: "hidden" });
+  // 2026-11-30: what the store shows, as the store page and the admin page (server/sale-status.js storefrontState).
+  assert.equal(item("enma-quequesques").storefront, "hidden", "the featured coffee's regular product is not listed");
+  assert.deepEqual([item("enma-panama-talamancas-geisha").saleStatus, item("enma-panama-talamancas-geisha").storefront, item("enma-panama-talamancas-geisha").forSale],
+    ["coming_soon", "coming_soon", false]);
+  assert.deepEqual([item("enma-andes-blue").storefront, item("enma-andes-blue").forSale], ["sold_out", false]);
+  assert.ok(Array.isArray(answer.transfers));
   assert.deepEqual([item("enma-coffee-bag").kind, item("enma-coffee-bag").state], ["bag", "low"], "3 bags left: low at the default level 3");
   assert.deepEqual([item("mokkan-oku-yame-genmaicha").kind, item("mokkan-oku-yame-genmaicha").state], ["tea", "low"]);
   assert.deepEqual([item("enma-amarelo-bourbon").lot, item("enma-amarelo-bourbon").available], [BRAZIL, 3], "the smaller of its own 3 and the lot's 3");

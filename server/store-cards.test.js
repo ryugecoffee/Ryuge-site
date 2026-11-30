@@ -18,14 +18,20 @@ test("「今、飲んでほしい珈琲」: one featured slot, first in the list
   const label = { ja: "今、飲んでほしい珈琲", en: "Coffee We Recommend Now", es: "El café que recomendamos ahora" };
   const listed = PRODUCT_DATA.enma.filter((p) => !p.hidden);
   const recommended = listed.filter((p) => p.promotion?.active);
-  assert.deepEqual(recommended.map((p) => p.id), [FEATURED_COFFEE.sku], "only the featured slot carries the badge");
+  // 2026-11-30: 禅の深煎り（ペルー） carries its own 「季節のおすすめ」; only the slot carries the slot's label.
+  assert.deepEqual(recommended.map((p) => p.id), [FEATURED_COFFEE.sku, "enma-zen-andes-blue"]);
+  assert.deepEqual(recommended.filter((p) => p.promotion.label.ja === label.ja).map((p) => p.id), [FEATURED_COFFEE.sku], "only the featured slot carries the slot's label");
+  assert.equal(recommended[1].promotion.label.ja, "季節のおすすめ");
   assert.equal(listed[0].id, FEATURED_COFFEE.sku, "the top-left card, where 禅の深煎り was");
   assert.deepEqual(recommended[0].promotion.label, label);
   assert.equal(recommended[0].isSoldOut, false);
   assert.equal(recommended[0].promo, true, "2 bags per customer in total (server/featured.js)");
   assert.ok(!listed.some((p) => p.id === "enma-zen-dark-roast"), "禅の深煎り is no longer listed");
-  assert.doesNotMatch(read("src", "productData.js"), /季節のおすすめ|Seasonal pick|Selección de temporada|今、飲んでほしい珈琲/,
-    "the label lives only in server/featured-coffee.json");
+  assert.doesNotMatch(read("src", "productData.js"), /今、飲んでほしい珈琲|Coffee We Recommend Now/,
+    "the slot's label lives only in server/featured-coffee.json");
+  // 「季節のおすすめ」 (CEO 2026-11-30) is 禅の深煎り（ペルー）'s own label, written once, never the slot's.
+  assert.equal(read("src", "productData.js").match(/季節のおすすめ/g).length, 1);
+  assert.deepEqual(listed.filter((p) => p.promotion?.label?.ja === "季節のおすすめ").map((p) => p.id), ["enma-zen-andes-blue"]);
   assert.equal(DETAIL_TEXT.ja.promoNote, "この豆は、お一人様2袋までのご購入となります（これまでのご注文を含みます）。");
   for (const lang of ["en", "es"]) assert.match(DETAIL_TEXT[lang].promoNote, /2/, lang);
   assert.doesNotMatch(read("src", "productData.js"), /プロモ・お一人様|Promo · max|Promo · máx|プロモーション豆/);

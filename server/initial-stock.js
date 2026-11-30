@@ -16,7 +16,9 @@ const LOG_COLLECTION = "inventoryInitialStock";
 // bags are the same beans as its regular product and only arrive by the featured stock transfer, so they are never
 // registered twice.
 function allowedPaths(catalog = CATALOG) {
-  const products = Object.keys(catalog).filter((id) => catalog[id].managedStock === true && catalog[id].featured !== true).map((id) => `inventory/${id}`);
+  // Nor a product whose bags are moved from another one (stockFrom, server/product-transfers.js), e.g. 禅の深煎り（ペルー）:
+  // registering it would count the same bags twice. Products under sale control get their roasted bags on the admin page.
+  const products = Object.keys(catalog).filter((id) => catalog[id].managedStock === true && catalog[id].featured !== true && !catalog[id].stockFrom && !catalog[id].saleControl).map((id) => `inventory/${id}`);
   const lots = [...new Set(Object.values(catalog).map((p) => p.lot).filter(Boolean))].map((lot) => `inventoryLots/${lot}`);
   return [...products, ...lots];
 }

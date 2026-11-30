@@ -15,6 +15,8 @@ const { promoKeys } = require("./promo");
 const orders = require("./orders");
 const initialStock = require("./initial-stock");
 const featuredStock = require("./featured-stock");
+const productTransfers = require("./product-transfers");
+const saleStatus = require("./sale-status");
 const { orderNotice } = require("./order-notice");
 const refunds = require("./refunds");
 const factoryRefundApi = require("./factory-refund-api");
@@ -478,6 +480,10 @@ if (INVENTORY_ENABLED) {
     try {
       const results = await featuredStock.applyApprovedTransfers(db);
       console.log("Featured stock (approved):", JSON.stringify(results.map(({ id, applied, reason, quantity }) => ({ id, applied, reason, quantity }))));
+      // Product to product of the same beans (server/product-transfers.js), e.g. Peru light roast -> 禅の深煎り（ペルー）.
+      const productResults = await productTransfers.applyApprovedProductTransfers(db);
+      console.log("Product stock transfer (approved):", JSON.stringify(productResults.map(({ id, applied, reason, quantity, shortBy }) => ({ id, applied, reason, quantity, shortBy }))));
+      results.push(...productResults);
       if (results.some((r) => r.reason === "NO_FREE_STOCK") && attempt < 5) setTimeout(() => applyApproved(attempt + 1), 60 * 1000).unref?.();
     } catch (error) {
       console.error("Featured stock (approved) failed:", error.message);
@@ -485,6 +491,13 @@ if (INVENTORY_ENABLED) {
     }
   };
   setTimeout(() => applyApproved(1), 5 * 1000).unref?.();
+  // Bags held by a checkout or a 定期便 delivery at the first move are moved once released (server/product-transfers.js):
+  // checked every 5 minutes; a finished move costs one read.
+  setInterval(() => {
+    productTransfers.applyApprovedProductTransfers(db)
+      .then((results) => { for (const r of results) if (r.applied) console.log("Product stock transfer (top-up):", JSON.stringify({ id: r.id, quantity: r.quantity, toppedUp: r.toppedUp, complete: r.complete })); })
+      .catch((error) => console.error("Product stock transfer (top-up) failed:", error.message));
+  }, 5 * 60 * 1000).unref?.();
 }
 // Factory notices: shipping deadlines (due today/tomorrow, or past) and the retry of unsent notices, every 30 minutes.
 if (FACTORY_NOTIFY_ON) setInterval(() => factoryNotice(() => storeEvents.sweep(db)), 30 * 60 * 1000).unref?.();
@@ -617,7 +630,10 @@ app.get("/inventory/availability", async (req, res) => {
   try {
     const ids = String(req.query.ids || "").split(",").filter(Boolean);
     const quantities = await inventory.availability(db, ids, (id) => lotOf(id));
-    return res.json({ enabled: true, quantities });
+    // 販売中 / 売り切れ / COMING SOON of the products under sale control (server/sale-status.js); the store shows it.
+    let saleStatuses = {};
+    try { saleStatuses = await saleStatus.publicStatuses(db, ids); } catch { saleStatuses = Object.fromEntries(ids.filter((id) => saleStatus.isControlled(id)).map((id) => [id, "unknown"])); }
+    return res.json({ enabled: true, quantities, saleStatuses });
   } catch {
     return res.status(500).json({ error: "INVENTORY_UNAVAILABLE" });
   }
@@ -626,12 +642,15 @@ app.get("/inventory/availability", async (req, res) => {
 // The amount is decided only by quoteOrder (server/quote.js): products and prices from the server catalogue, shipping
 // from the destination (domestic prefecture, or an enabled country and the packed weight), limits and coupon.
 // The browser sends product ids, quantities, destination and coupon code; everything else is ignored.
-function quoteRequest(body) {
+// catalog: the catalogue as sold now (saleStatus.cartCatalog: products under sale control on sale only while staff have
+// them 販売中). Every route that prices a cart passes it, so a product switched on sale can be bought and one switched to
+// COMING SOON or 売り切れ is refused, by the same price list.
+function quoteRequest(body, catalog) {
   return quoteOrder(body?.items, {
     countryCode: body?.countryCode || "JP",
     prefecture: body?.prefecture || "",
     couponCode: body?.couponCode || "",
-  });
+  }, undefined, catalog);
 }
 
 function quoteErrorResponse(res, error) {
@@ -652,9 +671,10 @@ function publicQuote(quote) {
 }
 
 // Price shown before payment (the same calculation as the payment itself).
-app.post("/quote", (req, res) => {
+app.post("/quote", async (req, res) => {
   try {
-    return res.json(publicQuote(quoteRequest(req.body)));
+    const quote = quoteRequest(req.body, await saleStatus.cartCatalog(db, req.body?.items));
+    return res.json(publicQuote(quote));
   } catch (error) {
     if (quoteErrorResponse(res, error)) return;
     console.error("quote error:", error.message);
@@ -667,7 +687,7 @@ app.post("/create-payment-intent", async (req, res) => {
     const { email, name, address, postalCode } = req.body || {};
     let quote;
     try {
-      quote = quoteRequest(req.body);
+      quote = quoteRequest(req.body, await saleStatus.cartCatalog(db, req.body?.items));
     } catch (error) {
       if (quoteErrorResponse(res, error)) return;
       throw error;
@@ -739,9 +759,9 @@ app.post("/create-payment-intent", async (req, res) => {
 });
 
 // Older storefront builds ask only for the shipping fee; answered from the same quote.
-app.post("/calc-shipping", (req, res) => {
+app.post("/calc-shipping", async (req, res) => {
   try {
-    return res.json({ shipping: quoteRequest(req.body).shipping });
+    return res.json({ shipping: quoteRequest(req.body, await saleStatus.cartCatalog(db, req.body?.items)).shipping });
   } catch (error) {
     if (error instanceof QuoteError) return res.json({ error: error.code, contact: error.contact });
     return res.status(500).json({ error: "QUOTE_FAILED" });

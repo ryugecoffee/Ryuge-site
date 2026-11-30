@@ -29,7 +29,24 @@ const BASE_CATALOG = Object.freeze({
   "enma-amarelo-bourbon": { price: 1300, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: false, managedStock: true, requiresInventory: true, lot: "brazil-amarelo-bourbon" },
   "enma-jimma": { price: 1500, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: true, managedStock: true, requiresInventory: true },
   "enma-quequesques": { price: 1000, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: true, managedStock: true, requiresInventory: true },
-  "enma-andes-blue": { price: 1500, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: true, managedStock: true, requiresInventory: true },
+  // CEO 2026-11-30: the regular light roast is sold out; its 15 free bags moved to 禅の深煎り（ペルー） below
+  // (server/product-transfers.js). Off sale; its stock record and past orders stay.
+  // Not a 定期便 bean any more (subscriptionBean): a bag released by a checkout must not be held again for a delivery
+  // before the approved move takes it (deliveries already being prepared ship as before).
+  "enma-andes-blue": { price: 1500, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: false, managedStock: true, requiresInventory: true, subscriptionBean: false },
+  // 閻魔 禅の深煎り（ペルー アンデスブルー）, CEO 2026-11-30: the same Peru Andes Blue beans, roasted dark, ¥1,000, 「季節のおすすめ」.
+  // Its own SKU and stock record: never the earlier Brazil 禅の深煎り (enma-zen-dark-roast, its lot brazil-amarelo-bourbon and
+  // its promo limit), never in a lot. Its first stock is moved, not registered: stockFrom names the only product its bags may
+  // come from (server/product-transfers.js), so the same bags are never counted twice. Not a 定期便 bean (subscriptionBean).
+  "enma-zen-andes-blue": { price: 1000, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: true, managedStock: true, requiresInventory: true,
+    stockFrom: "enma-andes-blue", subscriptionBean: false, saleControl: { defaultStatus: "on_sale" } },
+  // Green beans bought, not roasted yet (CEO 2026-11-30): shown as COMING SOON with photo, description and price, never
+  // purchasable until staff register the roasted bags and switch them on sale (server/sale-status.js, the admin page).
+  // availableForSale is the default status (coming soon = false); the payment server applies the status set by staff.
+  "enma-panama-talamancas-geisha": { price: 3500, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: false, managedStock: true, requiresInventory: true,
+    subscriptionBean: false, saleControl: { defaultStatus: "coming_soon" } },
+  "enma-kenya-kirinyaga-markia": { price: 1800, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: false, managedStock: true, requiresInventory: true,
+    subscriptionBean: false, saleControl: { defaultStatus: "coming_soon" } },
   "enma-karamo": { price: 1800, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: true, managedStock: true },
   "enma-kindiio": { price: 2050, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: true, managedStock: true },
   // CEO 2026-11-17: counted stock (20 packs of 8). Managed, but not requiresInventory: still sold while inventory is off.

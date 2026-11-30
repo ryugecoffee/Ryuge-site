@@ -2,8 +2,9 @@
 // - ルートごとの document.title / meta description 更新
 // - 商品ページの JSON-LD 構造化データ注入(Google は JS 実行後の JSON-LD を認識する)
 
-import { PRODUCT_DATA } from "../productData";
+import { PRODUCT_DATA } from "../productData.js";
 import { CANONICAL_ORIGIN, canonicalUrl } from "./canonical.js";
+import { stockStatusOf } from "./saleState.js";
 
 const SITE_URL = CANONICAL_ORIGIN;
 
@@ -56,7 +57,17 @@ export function updatePageMeta(pathname) {
 
 // ── JSON-LD ──────────────────────────────────────────────
 
-function buildProductJsonLd() {
+// stateOf (optional): item -> the store state (src/lib/saleState.js stockStatusOf), once the payment server has answered,
+// so the structured data says what the store says (sold out, COMING SOON, staff-set status). Before that: the defaults.
+const AVAILABILITY = { available: "https://schema.org/InStock", unmanaged: "https://schema.org/InStock",
+  soldOut: "https://schema.org/OutOfStock", comingSoon: "https://schema.org/OutOfStock",
+  // 在庫確認中: the store does not sell it at that moment, so it is never announced as in stock.
+  checking: "https://schema.org/OutOfStock" };
+// Before the payment server has answered, stock-counted products are 在庫確認中, as on the store page.
+const BEFORE_ANSWER = (p) => stockStatusOf(p, { mode: "checking" });
+const availabilityOf = (p, stateOf) => AVAILABILITY[stateOf(p)] || "https://schema.org/OutOfStock";
+
+export function buildProductJsonLd(stateOf = BEFORE_ANSWER) {
   const products = [
     ...(PRODUCT_DATA.enma || []),
     ...(PRODUCT_DATA.woodbox || []),
@@ -80,9 +91,7 @@ function buildProductJsonLd() {
           "@type": "Offer",
           price: p.priceNumber,
           priceCurrency: "JPY",
-          availability: p.isSoldOut
-            ? "https://schema.org/OutOfStock"
-            : "https://schema.org/InStock",
+          availability: availabilityOf(p, stateOf),
           url: SITE_URL + "/",
         },
       },
@@ -99,6 +108,12 @@ export function injectProductJsonLd() {
   script.id = JSONLD_ID;
   script.textContent = JSON.stringify(buildProductJsonLd());
   document.head.appendChild(script);
+}
+
+// The store page, after each answer of the payment server (src/pages/ProductsPage.jsx).
+export function updateProductJsonLd(stateOf) {
+  if (!document.getElementById(JSONLD_ID)) injectProductJsonLd();
+  document.getElementById(JSONLD_ID).textContent = JSON.stringify(buildProductJsonLd(stateOf));
 }
 
 export function removeProductJsonLd() {
