@@ -501,6 +501,10 @@ if (INVENTORY_ENABLED) {
     featuredStock.returnEarlierFeatured(db)
       .then((returned) => { if (returned.length) console.log("Featured stock (returned):", JSON.stringify(returned)); })
       .catch((error) => console.error("Featured stock return failed:", error.message));
+    // A slot-only coffee's bag back on its regular record (a refund) moves on into the slot.
+    featuredStock.forwardToFeatured(db)
+      .then((moved) => { if (moved) console.log("Featured stock (forwarded):", JSON.stringify(moved)); })
+      .catch((error) => console.error("Featured stock forward failed:", error.message));
     productTransfers.applyApprovedProductTransfers(db)
       .then((results) => { for (const r of results) if (r.applied) console.log("Product stock transfer (top-up):", JSON.stringify({ id: r.id, quantity: r.quantity, toppedUp: r.toppedUp, complete: r.complete })); })
       .catch((error) => console.error("Product stock transfer (top-up) failed:", error.message));

@@ -246,7 +246,7 @@ test("held Peru bags at the move are moved once released; a sold one ends the mo
   assert.deepEqual(stock(busy, ZEN_PERU), { ready: 10, held: 1, sold: 4 });
   // The server checks every 5 minutes.
   const source = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
-  assert.match(source, /setInterval\(\(\) => \{\n(.*\n){4}\s+productTransfers\.applyApprovedProductTransfers\(db\)/);
+  assert.match(source, /setInterval\(\(\) => \{\n(.*\n){1,12}?\s+productTransfers\.applyApprovedProductTransfers\(db\)/);
 });
 
 test("在庫確認中 recovers: no status from an older server uses the default; an unreadable status is asked again", async () => {

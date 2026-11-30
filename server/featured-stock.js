@@ -171,6 +171,31 @@ async function returnEarlierFeatured(db, { featured = FEATURED, base = BASE_CATA
   return results;
 }
 
+// The coffee in the slot now, when it is sold only through the slot (featuredOnly, e.g. 禅の深煎り（ペルー）): a bag that comes
+// back to its regular record later (a refund of an order from before the switch) can never be sold there, so it moves on
+// into the slot. Only once the slot's record exists (the approved first move creates it); a regular product that is also a
+// 定期便 bean keeps its own bags (it is never featuredOnly).
+async function forwardToFeatured(db, { featured = FEATURED, base = BASE_CATALOG, now = Date.now() } = {}) {
+  if (base[featured.product]?.featuredOnly !== true) return null;
+  const { retryOnContention } = require("./coffee-subscription-records");
+  return retryOnContention(() => db.runTransaction(async (tx) => {
+    const [fromSnap, toSnap] = await Promise.all([tx.get(stockRef(db, featured.product)), tx.get(stockRef(db, featured.sku))]);
+    const from = stockOf(fromSnap);
+    const to = stockOf(toSnap);
+    if (!counted(from) || !counted(to)) return null;
+    const quantity = from.ready - from.held;
+    if (quantity < 1) return null;
+    const at = new Date(now);
+    const after = { from: { ...from, ready: from.ready - quantity }, to: { ...to, ready: to.ready + quantity } };
+    tx.update(stockRef(db, featured.product), { ready: after.from.ready });
+    tx.update(stockRef(db, featured.sku), { ready: after.to.ready });
+    tx.create(db.collection(LOG_COLLECTION).doc(`forward-${featured.sku}-${at.getTime()}-${crypto.randomUUID().slice(0, 8)}`), {
+      kind: "approved", id: "featured-forward", status: "applied", from: featured.product, to: featured.sku, quantity, before: { from, to }, after, at,
+      approval: "おすすめ枠専用の珈琲：通常SKUに戻った袋（返金など）をおすすめ枠へ自動で移す（CEO 2026-11-30 の恒久仕様）" });
+    return { from: featured.product, to: featured.sku, applied: true, quantity };
+  }));
+}
+
 async function applyApprovedTransfers(db, options = {}) {
   const results = [];
   for (const entry of options.entries || APPROVED_TRANSFERS) results.push(await applyApprovedTransfer(db, entry, options));
@@ -179,5 +204,5 @@ async function applyApprovedTransfers(db, options = {}) {
 
 module.exports = {
   validTransfer, previewFeaturedTransfer, applyFeaturedTransfer, TransferError, LOG_COLLECTION, MAX_QUANTITY,
-  APPROVED_TRANSFERS, applyApprovedTransfer, applyApprovedTransfers, returnEarlierFeatured,
+  APPROVED_TRANSFERS, applyApprovedTransfer, applyApprovedTransfers, returnEarlierFeatured, forwardToFeatured,
 };

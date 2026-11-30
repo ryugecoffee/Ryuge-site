@@ -421,3 +421,29 @@ test("switch Guatemala → 禅の深煎り: Guatemala's bags come back automatic
   assert.match(source, /const returned = await featuredStock\.returnEarlierFeatured\(db\);/);
   assert.match(source, /setInterval\(\(\) => \{\n\s+\/\/[^\n]*\n\s+featuredStock\.returnEarlierFeatured\(db\)/);
 });
+
+test("review: a refunded 禅の深煎り bag moves on into the slot; orders of an earlier featured coffee keep its name and 袋", async () => {
+  const { forwardToFeatured } = require("./featured-stock");
+  // Before the slot's record exists nothing moves (the approved first move creates it, never skipped as TARGET_EXISTS).
+  const early = fakeFirestore({ [`inventory/${SOURCE}`]: { ready: 15, held: 0, sold: 0 } });
+  assert.equal(await forwardToFeatured(early), null);
+  assert.equal(stock(early, SKU), undefined);
+  // A refund put 1 bag back on the regular 禅の深煎り record: it moves into the slot; held bags stay.
+  const db = fakeFirestore({ [`inventory/${SOURCE}`]: { ready: 2, held: 1, sold: 0 }, [`inventory/${SKU}`]: { ready: 14, held: 0, sold: 3 } });
+  assert.deepEqual(await forwardToFeatured(db), { from: SOURCE, to: SKU, applied: true, quantity: 1 });
+  assert.deepEqual([stock(db, SOURCE), stock(db, SKU)], [{ ready: 1, held: 1, sold: 0 }, { ready: 15, held: 0, sold: 3 }]);
+  assert.equal(await forwardToFeatured(db), null, "nothing free: nothing written");
+  // A coffee that is also a regular product (e.g. Guatemala in the slot) keeps its own bags (定期便).
+  const guatemalaSlot = withFeatured(BASE_CATALOG, { ...CONFIG, product: GUATEMALA }).featured;
+  const g = fakeFirestore({ [`inventory/${GUATEMALA}`]: { ready: 5, held: 0, sold: 0 }, [`inventory/${OLD_SKU}`]: { ready: 1, held: 0, sold: 0 } });
+  assert.equal(await forwardToFeatured(g, { featured: guatemalaSlot }), null);
+  // Names: an earlier featured SKU shows its coffee's name; the shipped mail counts beans in 袋.
+  const of = require("./order-fulfillment");
+  const names = await of.productNames();
+  assert.equal(names[OLD_SKU], "閻魔　グアテマラ ケケスケス");
+  assert.equal(names[SKU], "閻魔　禅の深煎り（ペルー）");
+  const src = fs.readFileSync(path.join(__dirname, "order-fulfillment.js"), "utf8");
+  assert.match(src, /kind: CATALOG\[i\.id\]\?\.kind \|\| BASE_CATALOG\[sourceOfFeaturedSku\(i\.id\)\]\?\.kind \|\| "other"/);
+  const index = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
+  assert.match(index, /featuredStock\.forwardToFeatured\(db\)/);
+});

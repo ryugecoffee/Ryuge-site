@@ -17,9 +17,9 @@
 
 ## 仕組み
 
-- おすすめ枠の商品は**独立した商品**です。SKU は `enma-featured-<豆>`（今は `enma-featured-quequesques`）。
+- おすすめ枠の商品は**独立した商品**です。SKU は `enma-featured-<豆>`（今は `enma-featured-zen-andes-blue`）。
   価格・在庫（`inventory/enma-featured-…`）・注文・販売履歴は通常商品と別です。
-- 掲載中は、元の通常商品（今は `enma-quequesques`）を**一覧に出さず、サーバーでも販売を拒否**します。
+- 掲載中は、元の通常商品（今は `enma-zen-andes-blue`）を**一覧に出さず、サーバーでも販売を拒否**します。
   同じ豆を2つの枠・2つの価格で売ることはありません。通常商品の在庫・過去注文はそのまま残ります。
 - 購入上限は既存の仕組み（`server/promo.js`。メールアドレスと配送先住所ごとの `promoLedger`）を使います。
   この台帳は商品ではなく**お客様単位**なので、過去・現在のおすすめ商品と禅の深煎りの購入が合算されます。
@@ -85,6 +85,8 @@
 - 設定 `product` を `enma-quequesques` → `enma-zen-andes-blue` に変更。
 - **旧おすすめ商品は自動で通常販売に戻ります**：通常価格（グアテマラは1,500円）で再び販売され、購入上限もなくなります（設定1行で決まる）。
 - **旧おすすめ枠の在庫は自動で通常SKUへ戻ります**（`returnEarlierFeatured`）：起動時と5分ごとに、旧おすすめ枠SKU（`enma-featured-…`）の空き在庫を元の通常商品へ1トランザクションで移動します。決済中の袋は解放後に戻ります。監査記録 `inventoryTransfers/return-…`（Factory の在庫照会に「移動」として表示）。
+- おすすめ枠専用の珈琲（禅の深煎り）の通常SKUに返金などで戻った袋は、5分ごとに自動でおすすめ枠へ移ります（`forwardToFeatured`）。
+- 旧おすすめ枠の注文の商品名・発送メールは元の珈琲の名前で表示されます。
 - 新しいおすすめ商品の在庫は、PR で承認した移動（`server/product-transfers.js` の `APPROVED_PRODUCT_TRANSFERS`）で枠のSKUへ移します（決済中だった袋も解放後に追加移動）。今回：`enma-zen-andes-blue` → `enma-featured-zen-andes-blue`、最大15袋。
 - 禅の深煎り（ペルー）は**おすすめ枠専用**（`featuredOnly`、通常価格なし）です。今後ほかの珈琲に枠を切り替えた場合、通常価格が決まるまで販売しません（1,000円の豆が2つにならないため）。
 - 状態管理（COMING SOON など）の商品は、通常商品にしてから枠に設定できます。
