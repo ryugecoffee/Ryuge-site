@@ -1,6 +1,6 @@
 // src/components/SiteFooter.jsx
 import { Link } from "react-router-dom";
-import AccessSection from "../pages/AccessSection";
+import { CORPORATE_SITE_URL, INSTAGRAM_URL } from "../lib/siteLinks";
 
 export default function SiteFooter({ lang }) {
   const TEXT = {
@@ -56,7 +56,7 @@ export default function SiteFooter({ lang }) {
 
   const t = TEXT[lang] || TEXT.ja;
 
-  const instagramUrl = "https://www.instagram.com/ryuge_coffee/";
+  const instagramUrl = INSTAGRAM_URL;
 
   return (
     <footer className="site-footer">
@@ -65,7 +65,10 @@ export default function SiteFooter({ lang }) {
           <div className="footer-brand-block">
             <p className="footer-brand">{t.brand}</p>
             <p className="footer-tagline">{t.tagline}</p>
-            <p className="footer-company">{t.company}</p>
+            <p className="footer-company">
+              {/* 株式会社龍華 has its own corporate site (ryuge.biz); this shop only links to it. */}
+              <a href={CORPORATE_SITE_URL} target="_blank" rel="noopener">{t.company}</a>
+            </p>
             <p className="footer-description">{t.description}</p>
           </div>
 

@@ -4316,3 +4316,578 @@ html[lang="es"] .story-body {
   cursor: pointer;
 }
 .cart-expiry-extend { background: rgba(255, 255, 255, 0.9); color: #0a0a0a; border-color: transparent; }
+
+
+/* ============================================================
+   STORE PAGE (/ and /products): the former top page's photographs
+   above and below the product list (src/pages/ProductsPage.jsx,
+   src/components/StoreStory.jsx). The product cards are unchanged.
+============================================================ */
+
+.store-hero {
+  position: relative;
+  height: min(78vh, 780px);
+  min-height: 540px;
+  overflow: hidden;
+  background: #000;
+}
+
+.store-hero-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 28%;
+  filter: brightness(0.64) saturate(0.84);
+  animation: heroZoom 16s ease-in-out infinite alternate;
+}
+
+.store-hero-overlay {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(0, 0, 0, 0.38) 0%, rgba(0, 0, 0, 0.2) 34%, rgba(0, 0, 0, 0.82) 100%),
+    radial-gradient(circle at center, rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.3));
+}
+
+.store-hero-copy {
+  position: absolute;
+  left: 48px;
+  right: 48px;
+  bottom: 40px;
+  z-index: 2;
+}
+
+.store-hero-eyebrow {
+  margin: 0 0 14px;
+  font-size: 12px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.store-hero-title {
+  margin: 0;
+  font-family: "Cormorant Garamond", serif;
+  font-size: clamp(36px, 4.6vw, 68px);
+  font-weight: 500;
+  line-height: 1.04;
+  letter-spacing: -0.015em;
+  white-space: pre-line;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.store-hero-text {
+  margin: 16px 0 0;
+  font-size: 13px;
+  line-height: 1.8;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.store-jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.store-jump a {
+  padding: 8px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(6px);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: rgba(255, 255, 255, 0.78);
+  transition: border-color 0.3s ease, color 0.3s ease, background 0.3s ease;
+}
+
+.store-jump a:hover,
+.store-jump a:focus-visible {
+  border-color: rgba(255, 255, 255, 0.5);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+/* Anchors land below the fixed header. */
+#enma,
+#woodbox,
+#oriori,
+#subscription,
+#about,
+#shop {
+  scroll-margin-top: 68px;
+}
+
+.store-label {
+  margin: 0 0 14px;
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.store-story h2 {
+  margin: 0;
+  font-family: "Cormorant Garamond", serif;
+  font-size: clamp(24px, 3vw, 42px);
+  font-weight: 460;
+  line-height: 1.14;
+  letter-spacing: -0.01em;
+  color: rgba(255, 255, 255, 0.84);
+}
+
+.store-story img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.store-button {
+  display: inline-block;
+  margin-top: 28px;
+  padding: 14px 30px;
+  border: 1px solid rgba(245, 241, 232, 0.4);
+  border-radius: 0;
+  background: transparent;
+  color: rgba(245, 241, 232, 0.92);
+  font-size: 12px;
+  letter-spacing: 0.16em;
+  cursor: pointer;
+  transition: background 0.3s ease, border-color 0.3s ease;
+}
+
+.store-button:hover,
+.store-button:focus-visible {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(245, 241, 232, 0.7);
+}
+
+.store-text-link {
+  display: inline-block;
+  margin-top: 18px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.22);
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  color: rgba(255, 255, 255, 0.72);
+  transition: color 0.3s ease, border-color 0.3s ease;
+}
+
+.store-text-link:hover,
+.store-text-link:focus-visible {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.5);
+}
+
+/* 珈琲の定期便 */
+
+.store-subscription {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 56px;
+  align-items: center;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 104px 48px 24px;
+}
+
+.store-subscription-photo {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  border: none;
+  border-radius: 28px;
+  overflow: hidden;
+  background: #0b0b0b;
+  cursor: pointer;
+}
+
+.store-subscription-photo img {
+  filter: brightness(0.86) saturate(0.85);
+  transition: transform 1.8s ease;
+}
+
+.store-subscription-photo:hover img {
+  transform: scale(1.04);
+}
+
+.store-subscription-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 460px;
+}
+
+.store-subscription-lead {
+  margin: 18px 0 0;
+  font-size: 14px;
+  line-height: 1.9;
+  color: rgba(245, 241, 232, 0.66);
+}
+
+.store-subscription-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 14px 0 0;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: rgba(245, 241, 232, 0.5);
+}
+
+.store-subscription-meta span {
+  color: rgba(245, 241, 232, 0.86);
+}
+
+/* 龍華珈琲 */
+
+.store-about {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 120px 48px 0;
+}
+
+.store-about-grid {
+  display: grid;
+  grid-template-columns: 1.18fr 0.72fr;
+  gap: 40px;
+  align-items: start;
+}
+
+.store-about-main {
+  aspect-ratio: 4 / 5;
+  max-height: 860px;
+  width: 100%;
+  border-radius: 30px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.018);
+}
+
+.store-about-side {
+  display: grid;
+  gap: 48px;
+  padding-top: 10px;
+}
+
+.store-about-copy {
+  max-width: 420px;
+}
+
+.store-about-copy p:not(.store-label) {
+  margin: 18px 0 0;
+  font-size: 13px;
+  line-height: 1.85;
+  color: var(--muted);
+}
+
+.store-about-sub {
+  aspect-ratio: 4 / 5;
+  border-radius: 30px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.018);
+}
+
+.store-daily {
+  position: relative;
+  margin: 120px -48px 0;
+  height: clamp(360px, 68vh, 720px);
+  overflow: hidden;
+  background: #000;
+}
+
+.store-daily img {
+  filter: brightness(0.56) saturate(0.8);
+}
+
+.store-daily-copy {
+  position: absolute;
+  left: 48px;
+  bottom: 40px;
+  right: 48px;
+}
+
+.store-daily-copy p {
+  margin: 0 0 10px;
+  font-size: 14px;
+  letter-spacing: 0.14em;
+  color: rgba(245, 241, 234, 0.56);
+}
+
+.store-story .store-daily-copy h2 {
+  font-size: clamp(28px, 3.8vw, 56px);
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.store-vertical {
+  display: grid;
+  grid-template-columns: 0.6fr 1fr;
+  gap: 48px;
+  align-items: center;
+  padding-top: 120px;
+}
+
+.store-vertical-image {
+  width: 100%;
+  max-width: 420px;
+  aspect-ratio: 3 / 5;
+  border-radius: 28px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.store-vertical-image img {
+  filter: brightness(0.85) contrast(1.05);
+}
+
+.store-story .vertical-title {
+  font-size: inherit;
+}
+
+/* The shop at Ennoji */
+
+.store-shop {
+  display: grid;
+  grid-template-columns: 1.1fr 0.9fr;
+  gap: 56px;
+  align-items: center;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 120px 48px 0;
+}
+
+.store-shop-photo {
+  aspect-ratio: 4 / 3;
+  border-radius: 28px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.store-shop-photo img {
+  filter: brightness(0.86);
+}
+
+.store-shop-list {
+  display: grid;
+  gap: 18px;
+  margin: 28px 0 0;
+}
+
+.store-shop-list > div {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line-strong);
+}
+
+.store-shop-list dt {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.store-shop-list dd {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.75;
+  color: rgba(255, 255, 255, 0.74);
+}
+
+.store-shop-list small {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.store-shop-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  margin-top: 8px;
+}
+
+/* 株式会社龍華 */
+
+.store-company {
+  max-width: 1200px;
+  margin: 120px auto 0;
+  padding: 56px 24px 96px;
+  border-top: 1px solid var(--line);
+  text-align: center;
+}
+
+.store-company-name {
+  margin: 0;
+  font-size: 16px;
+  letter-spacing: 0.12em;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.footer-company a {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+@media (max-width: 1100px) {
+  .store-about-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  /* Short enough that the first coffee cards show on the first screen. */
+  .store-hero {
+    height: 60svh;
+    min-height: 400px;
+    max-height: 560px;
+  }
+
+  .store-hero-copy {
+    left: 16px;
+    right: 16px;
+    bottom: 20px;
+  }
+
+  .store-hero-eyebrow {
+    margin-bottom: 10px;
+    font-size: 11px;
+    letter-spacing: 0.14em;
+  }
+
+  .store-hero-title {
+    font-size: clamp(32px, 10vw, 44px);
+  }
+
+  .store-hero-text {
+    margin-top: 10px;
+    font-size: 12px;
+  }
+
+  .store-jump {
+    flex-wrap: nowrap;
+    gap: 6px;
+    margin: 16px -16px 0;
+    padding: 0 16px 2px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .store-jump::-webkit-scrollbar {
+    display: none;
+  }
+
+  .store-jump a {
+    flex: 0 0 auto;
+    padding: 7px 13px;
+    font-size: 11px;
+  }
+
+  .store-subscription,
+  .store-shop {
+    grid-template-columns: 1fr;
+    gap: 28px;
+    padding: 72px 16px 0;
+  }
+
+  .store-subscription-photo,
+  .store-shop-photo,
+  .store-about-main,
+  .store-about-sub,
+  .store-vertical-image {
+    border-radius: 20px;
+  }
+
+  .store-about {
+    padding: 88px 16px 0;
+  }
+
+  .store-about-grid {
+    grid-template-columns: 1fr;
+    gap: 36px;
+  }
+
+  .store-about-main {
+    aspect-ratio: 4 / 5;
+  }
+
+  .store-about-side {
+    gap: 36px;
+    padding-top: 0;
+  }
+
+  .store-about-sub {
+    aspect-ratio: 1 / 1;
+  }
+
+  .store-daily {
+    margin: 88px -16px 0;
+    height: 56svh;
+    min-height: 320px;
+  }
+
+  .store-daily-copy {
+    left: 16px;
+    right: 16px;
+    bottom: 24px;
+  }
+
+  .store-vertical {
+    grid-template-columns: 1fr;
+    gap: 28px;
+    padding-top: 88px;
+  }
+
+  .store-vertical-image {
+    max-width: none;
+    aspect-ratio: 4 / 5;
+  }
+
+  .store-shop-list > div {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .store-company {
+    margin-top: 88px;
+    padding: 44px 16px 72px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .store-hero-image {
+    animation: none;
+  }
+}
+
+.store-shop-list dd b,
+.store-shop-list dd i {
+  margin-left: 0.6em;
+  font-style: normal;
+  font-weight: 400;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+@media (max-width: 768px) {
+  .store-vertical {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .store-story .vertical-copy {
+    gap: 36px;
+    width: 100%;
+  }
+
+  .store-story .vertical-text {
+    margin-top: 72px;
+    font-size: 16px;
+    white-space: pre-line;
+  }
+}

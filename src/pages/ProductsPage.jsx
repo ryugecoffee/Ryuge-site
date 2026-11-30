@@ -4,27 +4,50 @@ import { PAYMENT_API_BASE, classifyAvailability } from "../lib/paymentEnv";
 import { useLocation } from "react-router-dom";
 import SiteFooter from "../components/SiteFooter";
 import BeanConcierge from "../components/BeanConcierge";
+import StoreStory from "../components/StoreStory";
 import { PRODUCT_DATA, PRODUCT_SECTIONS, DETAIL_TEXT, ROAST_LEVEL, SUBSCRIPTIONS_PAUSED, SUBSCRIPTIONS_PAUSED_SHORT_TEXT, COFFEE_SUBSCRIPTION, FEATURED_COFFEE, loc } from "../productData";
 import CoffeeSubscriptionDetail from "../components/CoffeeSubscriptionDetail";
 import { useCart } from "../CartContext";
 import { trackViewItem } from "../lib/analytics";
 
+// The top of the store page (/ and /products): the photograph and words of the former top page, then the products.
 const PAGE_TEXT = {
   ja: {
-    heroEyebrow: "鎌倉から届く、一杯",
-    heroTitle: "静けさを、日常へ",
+    heroEyebrow: "鎌倉の静けさを、一杯の中へ",
+    heroTitle: "Another Day,\nAnother Coffee",
+    heroText: "静けさ、余白、質感。ただ、そこにある一杯",
+    jumpLabel: "商品のご案内",
+    jumpCoffee: "珈琲豆",
+    jumpTea: "木函",
+    jumpOriori: "折々",
+    jumpSubscription: "定期便",
+    jumpShop: "店舗",
     bannerLead: "華やかさは、香りだけではない",
     bannerTitle: "余韻である",
   },
   en: {
-    heroEyebrow: "A cup from Kamakura",
-    heroTitle: "From stillness into everyday life",
+    heroEyebrow: "Stillness of Kamakura, within a cup.",
+    heroTitle: "Another Day,\nAnother Coffee",
+    heroText: "Stillness, space, texture. A cup that simply exists.",
+    jumpLabel: "Shop by category",
+    jumpCoffee: "Coffee",
+    jumpTea: "Mokkan",
+    jumpOriori: "Oriori",
+    jumpSubscription: "Subscription",
+    jumpShop: "Shop",
     bannerLead: "Brightness is not just aroma",
     bannerTitle: "It lingers",
   },
   es: {
-    heroEyebrow: "Una taza desde Kamakura",
-    heroTitle: "La quietud, hacia la vida cotidiana",
+    heroEyebrow: "La quietud de Kamakura, dentro de una taza.",
+    heroTitle: "Another Day,\nAnother Coffee",
+    heroText: "Quietud, espacio, textura. Una taza que simplemente existe.",
+    jumpLabel: "Categorías",
+    jumpCoffee: "Café",
+    jumpTea: "Mokkan",
+    jumpOriori: "Oriori",
+    jumpSubscription: "Suscripción",
+    jumpShop: "Tienda",
     bannerLead: "No es solo aroma",
     bannerTitle: "Permanece",
   },
@@ -228,15 +251,21 @@ export default function ProductsPage({ lang }) {
   return (
     <>
       <main className="products-showcase-page">
-        <section className="products-hero">
-          <img
-            src="/images/products-hero.jpg"
-            alt=""
-            className="products-hero-image"
-          />
-          <div className="products-hero-overlay">
-            <p className="products-eyebrow">{page.heroEyebrow}</p>
-            <h1>{page.heroTitle}</h1>
+        {/* The former top page's photograph, kept short so the coffee shows after a little scrolling. */}
+        <section className="store-hero">
+          <img src="/images/hero.jpg" alt="" className="store-hero-image" />
+          <div className="store-hero-overlay" />
+          <div className="store-hero-copy">
+            <p className="store-hero-eyebrow">{page.heroEyebrow}</p>
+            <h1 className="store-hero-title">{page.heroTitle}</h1>
+            <p className="store-hero-text">{page.heroText}</p>
+            <nav className="store-jump" aria-label={page.jumpLabel}>
+              <a href="#enma">{page.jumpCoffee}</a>
+              {activeWoodbox.length > 0 && <a href="#woodbox">{page.jumpTea}</a>}
+              <a href="#oriori">{page.jumpOriori}</a>
+              <a href="#subscription">{page.jumpSubscription}</a>
+              <a href="#shop">{page.jumpShop}</a>
+            </nav>
           </div>
         </section>
 
@@ -399,6 +428,13 @@ export default function ProductsPage({ lang }) {
             ))}
           </div>
         </section>
+
+        <StoreStory lang={lang} onOpenSubscription={() => {
+          const subscription = products.oriori.find((item) => item.id === "oriori-subscription");
+          if (!subscription) return;
+          setActiveItemId(subscription.id);
+          trackViewItem(subscription);
+        }} />
       </main>
 
       {activeItem && (
