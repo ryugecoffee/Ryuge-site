@@ -120,6 +120,7 @@ export const ERROR_TEXT = {
   CANCEL_CHANGED: "確認した後に条件が変わりました（請求の時刻を過ぎた等）。もう一度「内容を確認」を押してください。",
   REQUEST_TOO_OLD: "先月のご請求より前に届いたご依頼です。この画面では処理できません。CEOが個別に対応します。",
   // 商品の販売状態 (server/sale-status.js).
+  STOCK_ARRIVES_BY_TRANSFER: "この商品の最初の在庫は移管で作られます。移管が終わってから登録してください。",
   ON_SALE_NEEDS_STOCK: "販売中にするには、先に焙煎済みの在庫（空き1袋以上）を登録してください。",
   NOT_SALE_CONTROLLED: "この画面で販売状態を切り替えられない商品です。", INVALID_STATUS: "販売状態を選んでください。",
   INVALID_QUANTITY: "袋数は1〜200の整数で入力してください。", INVALID_INVENTORY_STATE: "在庫の記録が正しくないため登録できません。CEOに確認してください。",

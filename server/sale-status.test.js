@@ -109,6 +109,8 @@ test("status: defaults, staff changes (once per request), on sale only with a fr
   await assert.rejects(sale.setStatus(db, { sku: "enma-jimma", status: "sold_out", requestId: "req-jimma-out-1", actor: ACTOR }), /NOT_SALE_CONTROLLED/);
   await assert.rejects(sale.setStatus(db, { sku: KENYA, status: "preorder", requestId: "req-kenya-x-1", actor: ACTOR }), /INVALID_STATUS/);
   await assert.rejects(sale.setStatus(db, { sku: KENYA, status: "on_sale", requestId: "req-kenya-x-2", actor: "anyone" }), /FORBIDDEN/);
+  await assert.rejects(sale.registerRoastedStock(db, { sku: ZEN_PERU, quantity: 1, requestId: "req-zen-roast-0", actor: ACTOR }), /STOCK_ARRIVES_BY_TRANSFER/,
+    "the 禅の深煎り（ペルー） record is created only by the approved move");
   await assert.rejects(sale.registerRoastedStock(db, { sku: ZEN_PERU, quantity: 201, requestId: "req-zen-roast-1", actor: ACTOR }), /INVALID_QUANTITY/);
   // Status unreadable: no product under sale control is sold; others are unaffected.
   db.failReads = true;

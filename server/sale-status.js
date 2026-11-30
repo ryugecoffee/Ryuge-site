@@ -129,6 +129,9 @@ async function registerRoastedStock(db, { sku, quantity, requestId, actor }, { n
       return { sku, applied: false, remaining: previous.remaining };
     }
     const before = countsOf(snap);
+    // A product whose first bags are moved from another (stockFrom, server/product-transfers.js) gets its record only from
+    // that move: creating it here first would make the approved move skip and strand the bags on the source.
+    if (!snap.exists && catalog[sku].stockFrom) fail("STOCK_ARRIVES_BY_TRANSFER", 409);
     if (snap.exists) {
       const d = snap.data() || {};
       if (![d.ready, d.held, d.sold].every((n) => Number.isSafeInteger(n) && n >= 0) || d.held > d.ready) fail("INVALID_INVENTORY_STATE", 409);
