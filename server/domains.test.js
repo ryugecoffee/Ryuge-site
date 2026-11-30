@@ -1,5 +1,5 @@
-// ryuge.biz and coffee.ryuge.biz serve the same shop (docs/domains.md). These checks keep both working and keep
-// search engines pointed at ryuge.biz until the move is decided.
+// ryuge.biz and coffee.ryuge.biz serve the same shop (docs/domains.md). These checks keep both working and point
+// search engines at coffee.ryuge.biz, the shop's official address (2026-11-30), ahead of ryuge.biz becoming the corporate site.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -9,15 +9,16 @@ const root = path.join(__dirname, "..");
 const read = (...p) => fs.readFileSync(path.join(root, ...p), "utf8");
 const load = () => import(path.join(root, "src", "lib", "canonical.js"));
 
-test("canonical URL: always ryuge.biz, no query, fragment or trailing slash", async () => {
+test("canonical URL: always coffee.ryuge.biz, no query, fragment or trailing slash; /products is the store page /", async () => {
   const { canonicalUrl, CANONICAL_ORIGIN } = await load();
-  assert.equal(CANONICAL_ORIGIN, "https://ryuge.biz");
-  assert.equal(canonicalUrl("/"), "https://ryuge.biz/");
-  assert.equal(canonicalUrl(""), "https://ryuge.biz/");
-  assert.equal(canonicalUrl("/products"), "https://ryuge.biz/products");
-  assert.equal(canonicalUrl("/products/"), "https://ryuge.biz/products");
-  assert.equal(canonicalUrl("/products?utm_source=bean_bag#oriori"), "https://ryuge.biz/products");
-  assert.equal(canonicalUrl("//evil.example/x"), "https://ryuge.biz/evil.example/x");
+  assert.equal(CANONICAL_ORIGIN, "https://coffee.ryuge.biz");
+  assert.equal(canonicalUrl("/"), "https://coffee.ryuge.biz/");
+  assert.equal(canonicalUrl(""), "https://coffee.ryuge.biz/");
+  assert.equal(canonicalUrl("/products"), "https://coffee.ryuge.biz/");
+  assert.equal(canonicalUrl("/products/"), "https://coffee.ryuge.biz/");
+  assert.equal(canonicalUrl("/products?utm_source=bean_bag#oriori"), "https://coffee.ryuge.biz/");
+  assert.equal(canonicalUrl("/shipping"), "https://coffee.ryuge.biz/shipping");
+  assert.equal(canonicalUrl("//evil.example/x"), "https://coffee.ryuge.biz/evil.example/x");
 });
 
 test("GA4 reports on every shop host (ryuge.biz, www, coffee) and on no preview", async () => {
@@ -40,9 +41,12 @@ test("payments, webhooks and customer links do not depend on the host the shop w
     assert.match(s, /siteUrl: String\(env\.SITE_URL \|\| "https:\/\/ryuge\.biz"\)/, file);
     assert.doesNotMatch(s, /req\.headers\.(origin|host)|req\.get\("host"\)/, file);
   }
-  // The sitemap and robots.txt name ryuge.biz only.
-  assert.doesNotMatch(read("public", "sitemap.xml"), /coffee\.ryuge\.biz/);
-  assert.match(read("public", "robots.txt"), /Sitemap: https:\/\/ryuge\.biz\/sitemap\.xml/);
+  // The sitemap and robots.txt name coffee.ryuge.biz only; the sitemap lists the store page once (/, not /products).
+  const sitemap = read("public", "sitemap.xml");
+  assert.doesNotMatch(sitemap, /https:\/\/(www\.)?ryuge\.biz/);
+  assert.match(sitemap, /<loc>https:\/\/coffee\.ryuge\.biz\/<\/loc>/);
+  assert.doesNotMatch(sitemap, /\/products</);
+  assert.match(read("public", "robots.txt"), /Sitemap: https:\/\/coffee\.ryuge\.biz\/sitemap\.xml/);
   // The QR redirects are paths, so they work on both hosts.
   const vercel = JSON.parse(read("vercel.json"));
   for (const r of vercel.redirects) assert.ok(r.destination.startsWith("/"), r.source);
@@ -52,5 +56,11 @@ test("every page sets its canonical and og:url from canonical.js", () => {
   const seo = read("src", "lib", "seo.js");
   assert.match(seo, /import \{ CANONICAL_ORIGIN, canonicalUrl \} from "\.\/canonical\.js";/);
   assert.ok(seo.indexOf("setCanonical(pathname);") < seo.indexOf("if (!meta) return;"));
-  assert.match(read("index.html"), /<link rel="canonical" href="https:\/\/ryuge\.biz\/" \/>/);
+  const html = read("index.html");
+  assert.match(html, /<link rel="canonical" href="https:\/\/coffee\.ryuge\.biz\/" \/>/);
+  // No page of the shop names a ryuge.biz address for search engines or link previews (ryuge.biz becomes the corporate site).
+  assert.doesNotMatch(html, /https:\/\/(www\.)?ryuge\.biz/);
+  // Link previews use a photograph that exists.
+  for (const m of html.matchAll(/https:\/\/coffee\.ryuge\.biz(\/images\/[^"]+)"/g))
+    assert.ok(fs.existsSync(path.join(root, "public", m[1])), m[1]);
 });

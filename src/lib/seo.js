@@ -34,7 +34,7 @@ const PAGE_META = {
   "/checkout/complete": { title: "ご注文完了 | Ryuge Coffee" },
 };
 
-// Every page, on either host (ryuge.biz or coffee.ryuge.biz), names its ryuge.biz address as canonical (src/lib/canonical.js).
+// Every page, on either host (ryuge.biz or coffee.ryuge.biz), names its coffee.ryuge.biz address as canonical (src/lib/canonical.js).
 function setCanonical(pathname) {
   const href = canonicalUrl(pathname);
   const link = document.querySelector('link[rel="canonical"]');
@@ -83,7 +83,7 @@ function buildProductJsonLd() {
           availability: p.isSoldOut
             ? "https://schema.org/OutOfStock"
             : "https://schema.org/InStock",
-          url: SITE_URL + "/products",
+          url: SITE_URL + "/",
         },
       },
     })),
