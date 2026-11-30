@@ -149,15 +149,47 @@ async function registerRoastedStock(db, { sku, quantity, requestId, actor }, { n
 // The admin page's list: every product under sale control, its status and its stock.
 async function adminList(db, { catalog = CATALOG } = {}) {
   const skus = controlledSkus(catalog);
-  const [statuses, stocks] = await Promise.all([readStatuses(db, { skus, catalog }), Promise.all(skus.map((sku) => stockRef(db, sku).get()))]);
+  const transfers = require("./product-transfers");
+  const [statuses, stocks, flags, moves] = await Promise.all([readStatuses(db, { skus, catalog }), Promise.all(skus.map((sku) => stockRef(db, sku).get())),
+    storefrontFlags(), transfers.transferStatus(db)]);
   return {
     statuses: STATUSES,
     products: skus.map((sku, i) => {
       const counts = countsOf(stocks[i]);
+      const available = counts ? Math.max(0, counts.ready - counts.held) : 0;
       return { sku, price: catalog[sku].price, status: statuses[sku].status, statusSet: statuses[sku].set, defaultStatus: defaultStatusOf(catalog[sku]),
-        stock: counts, available: counts ? Math.max(0, counts.ready - counts.held) : 0 };
+        stock: counts, available, storefront: storefrontState({ sku, flags, sale: statuses[sku].status, available, catalog }) };
     }),
+    // Approved moves between products of the same beans (server/product-transfers.js): bags still waiting to move.
+    transfers: moves,
   };
+}
+
+// ---- What the store shows, for Factory's inventory.status and the admin page --------------------------------------
+// The same rules as the store page (src/lib/saleState.js stockStatusOf; a test compares the two), from the server's side:
+// "on_sale" (can be bought now), "sold_out", "coming_soon", "hidden" (not listed: the regular product of the featured
+// coffee, earlier featured SKUs, removed products), or "unknown" (a sale status that could not be read: not sold).
+let flagsPromise = null;
+function storefrontFlags() {
+  flagsPromise ||= import("../src/productData.js").then(({ PRODUCT_DATA }) => Object.fromEntries(Object.values(PRODUCT_DATA).flat()
+    .filter((p) => p && p.id).map((p) => [p.id, { hidden: p.hidden === true || p.archived === true, comingSoon: p.comingSoon === true, isSoldOut: p.isSoldOut === true }])))
+    .catch((error) => { flagsPromise = null; throw error; });
+  return flagsPromise;
+}
+
+// sale: the status of a product under sale control (or null when it could not be read); available: free bags.
+function storefrontState({ sku, flags, sale, available, catalog = CATALOG }) {
+  const f = flags?.[sku];
+  if (!f || f.hidden) return "hidden";
+  if (isControlled(sku, catalog)) {
+    if (!STATUSES.includes(sale)) return "unknown";
+    if (sale !== "on_sale") return sale;
+    return available > 0 ? "on_sale" : "sold_out";
+  }
+  if (f.comingSoon) return "coming_soon";
+  if (f.isSoldOut || catalog[sku]?.availableForSale !== true) return "sold_out";
+  if (catalog[sku]?.managedStock !== true) return "on_sale";
+  return available > 0 ? "on_sale" : "sold_out";
 }
 
 // Routes behind the shop staff's sign-in (added to the shipping page's router, server/coffee-subscription-fulfillment.js).
@@ -176,5 +208,5 @@ function addRoutes(router, { getDb, clock = Date.now, log = console }) {
 
 module.exports = {
   STATUSES, COLLECTION, LOG_COLLECTION, MAX_STOCK_IN, SaleStatusError, controlledSkus, isControlled, defaultStatusOf, validateSaleControl,
-  readStatuses, publicStatuses, sellingCatalog, setStatus, registerRoastedStock, adminList, addRoutes,
+  readStatuses, publicStatuses, sellingCatalog, setStatus, registerRoastedStock, adminList, addRoutes, storefrontFlags, storefrontState,
 };

@@ -7,7 +7,9 @@
 // never changes.
 //  - Only the declared pair: the target's stockFrom (server/catalog.js) must name the source; both are counted 100 g bags,
 //    neither in a lot nor featured (so the Brazil lot, its 禅の深煎り and the Guatemala slot can never be touched).
-//  - Only free bags (ready − held), never more than maxQuantity; bags held by checkouts in progress stay put.
+//  - Only free bags (ready − held), never more than maxQuantity. Bags held by a checkout or a 定期便 delivery at that moment
+//    stay put, and are moved by a later run (every start, then every 5 minutes) once released, until all maxQuantity
+//    bags moved or no bag of the source is held any more (complete). Nothing is ever left behind on the source.
 //  - Only the first stock of the target: if its record already exists, nothing moves (recorded as skipped).
 //  - No free bag yet: nothing is written, it is tried again at the next start.
 //  - One audit record inventoryTransfers/approved-{id} (the same collection and fields Factory's inventory.status reads);
@@ -50,6 +52,10 @@ function validEntry(entry, base = BASE_CATALOG) {
   return entry;
 }
 
+// complete: nothing more can come back to the source for this move — every approved bag moved, or no bag of the source is
+// held any more (a held bag ends sold or released; once none is held, what is free now is all there will be).
+const completeAfter = (moved, max, fromAfter) => moved >= max || fromAfter.held === 0;
+
 async function applyApprovedProductTransfer(db, raw, { base = BASE_CATALOG, now = Date.now() } = {}) {
   const entry = validEntry(raw, base);
   const logRef = db.collection(LOG_COLLECTION).doc(`approved-${entry.id}`);
@@ -58,26 +64,62 @@ async function applyApprovedProductTransfer(db, raw, { base = BASE_CATALOG, now 
   const { retryOnContention } = require("./coffee-subscription-records");
   return retryOnContention(() => db.runTransaction(async (tx) => {
     const log = await tx.get(logRef);
-    if (log.exists) return { id: entry.id, applied: false, reason: "ALREADY_DONE", status: log.data().status, quantity: log.data().quantity };
+    const done = log.exists ? log.data() || {} : null;
+    if (done && (done.status !== "applied" || done.complete === true)) {
+      return { id: entry.id, applied: false, reason: "ALREADY_DONE", status: done.status, quantity: done.quantity };
+    }
     const [fromSnap, toSnap] = await Promise.all([tx.get(fromRef), tx.get(toRef)]);
     const current = { from: stockOf(fromSnap), to: stockOf(toSnap) };
     const at = new Date(now);
-    const record = { kind: "approved", id: entry.id, from: entry.from, to: entry.to, maxQuantity: entry.maxQuantity, approval: entry.approval, before: current, at };
-    if (current.to !== null) {
-      tx.create(logRef, { ...record, status: "skipped", reason: "TARGET_EXISTS" });
-      return { id: entry.id, applied: false, reason: "TARGET_EXISTS" };
+    if (!done) {
+      const record = { kind: "approved", id: entry.id, from: entry.from, to: entry.to, maxQuantity: entry.maxQuantity, approval: entry.approval, before: current, at };
+      if (current.to !== null) {
+        tx.create(logRef, { ...record, status: "skipped", reason: "TARGET_EXISTS" });
+        return { id: entry.id, applied: false, reason: "TARGET_EXISTS" };
+      }
+      if (!counted(current.from)) fail("UNKNOWN_OR_INVALID_SOURCE");
+      const quantity = Math.min(entry.maxQuantity, current.from.ready - current.from.held);
+      if (quantity < 1) return { id: entry.id, applied: false, reason: "NO_FREE_STOCK" };
+      const after = { from: { ...current.from, ready: current.from.ready - quantity }, to: { ready: quantity, held: 0, sold: 0 } };
+      const complete = completeAfter(quantity, entry.maxQuantity, after.from);
+      tx.update(fromRef, { ready: after.from.ready });
+      tx.create(toRef, { ...after.to, createdAt: at, createdBy: `product-transfer:approved-${entry.id}` });
+      // shortBy: bags not moved yet because a checkout or a 定期便 delivery held them. They are moved by the next runs
+      // (top-up, below) as soon as they are released, so no bag is left behind on the source.
+      tx.create(logRef, { ...record, status: "applied", quantity, shortBy: entry.maxQuantity - quantity, heldAtSource: current.from.held, complete, after, moves: [{ at, quantity }] });
+      return { id: entry.id, applied: true, quantity, shortBy: entry.maxQuantity - quantity, complete, after };
     }
-    if (!counted(current.from)) fail("UNKNOWN_OR_INVALID_SOURCE");
-    const free = current.from.ready - current.from.held;
-    const quantity = Math.min(entry.maxQuantity, free);
-    if (quantity < 1) return { id: entry.id, applied: false, reason: "NO_FREE_STOCK" };
-    const after = { from: { ...current.from, ready: current.from.ready - quantity }, to: { ready: quantity, held: 0, sold: 0 } };
+    // Top-up: bags that were held at the first move and have been released since.
+    if (!counted(current.from) || !counted(current.to)) fail("UNKNOWN_OR_INVALID_SOURCE");
+    const moved = Number.isSafeInteger(done.quantity) ? done.quantity : 0;
+    const quantity = Math.min(entry.maxQuantity - moved, current.from.ready - current.from.held);
+    if (quantity < 1) {
+      if (current.from.held === 0) {
+        tx.update(logRef, { complete: true, completedAt: at });
+        return { id: entry.id, applied: false, reason: "COMPLETE", quantity: moved, shortBy: entry.maxQuantity - moved, complete: true };
+      }
+      return { id: entry.id, applied: false, reason: "WAITING_FOR_HELD", quantity: moved, shortBy: entry.maxQuantity - moved, complete: false };
+    }
+    const after = { from: { ...current.from, ready: current.from.ready - quantity }, to: { ...current.to, ready: current.to.ready + quantity } };
+    const total = moved + quantity;
+    const complete = completeAfter(total, entry.maxQuantity, after.from);
     tx.update(fromRef, { ready: after.from.ready });
-    tx.create(toRef, { ...after.to, createdAt: at, createdBy: `product-transfer:approved-${entry.id}` });
-    // shortBy: bags fewer than approved (held by a checkout in progress, or the shelf had fewer): reported, never guessed.
-    tx.create(logRef, { ...record, status: "applied", quantity, shortBy: entry.maxQuantity - quantity, heldAtSource: current.from.held, after });
-    return { id: entry.id, applied: true, quantity, shortBy: entry.maxQuantity - quantity, after };
+    tx.update(toRef, { ready: after.to.ready });
+    tx.update(logRef, { quantity: total, shortBy: entry.maxQuantity - total, complete, after, moves: [...(Array.isArray(done.moves) ? done.moves : []), { at, quantity }],
+      ...(complete ? { completedAt: at } : {}) });
+    return { id: entry.id, applied: true, quantity: total, toppedUp: quantity, shortBy: entry.maxQuantity - total, complete, after };
   }));
+}
+
+// What Factory and the admin page show: each approved move, how many bags moved and how many are still waiting.
+async function transferStatus(db, entries = APPROVED_PRODUCT_TRANSFERS) {
+  const snaps = await Promise.all(entries.map((e) => db.collection(LOG_COLLECTION).doc(`approved-${e.id}`).get()));
+  return entries.map((e, i) => {
+    const d = snaps[i].exists ? snaps[i].data() || {} : null;
+    return { id: e.id, from: e.from, to: e.to, maxQuantity: e.maxQuantity, status: d ? d.status : "pending",
+      moved: d && Number.isSafeInteger(d.quantity) ? d.quantity : 0, waiting: d && d.status === "applied" && d.complete !== true ? e.maxQuantity - (d.quantity || 0) : 0,
+      complete: d ? d.complete === true || d.status !== "applied" : false };
+  });
 }
 
 async function applyApprovedProductTransfers(db, options = {}) {
@@ -86,4 +128,4 @@ async function applyApprovedProductTransfers(db, options = {}) {
   return results;
 }
 
-module.exports = { APPROVED_PRODUCT_TRANSFERS, ProductTransferError, validEntry, applyApprovedProductTransfer, applyApprovedProductTransfers };
+module.exports = { APPROVED_PRODUCT_TRANSFERS, ProductTransferError, validEntry, applyApprovedProductTransfer, applyApprovedProductTransfers, transferStatus };

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SALE_STATUS_TEXT, beanName, errorText, newRequestId, shippingApi } from "../lib/subscriptionShippingAdmin";
+import { SALE_STATUS_TEXT, STOREFRONT_TEXT, beanName, errorText, newRequestId, shippingApi } from "../lib/subscriptionShippingAdmin";
 
 // 商品の販売状態 (server/sale-status.js): 販売中 / 売り切れ / COMING SOON of the products under sale control, and the
 // roasted bags registered after a roast. The payment server checks the staff session and applies every rule (on sale
@@ -20,6 +20,9 @@ export default function ProductSalesPanel({ onSignedOut }) {
       <h2>商品の販売状態</h2>
       <p className="subm-note">COMING SOON の商品は、写真・説明・価格を公開したまま、カートに入れられません。焙煎後に「焙煎済みの在庫を登録」してから「販売中」にしてください（在庫がないと販売中にできません）。「売り切れ」は在庫があっても販売を止めます。販売開始日は表示しません。</p>
       {message && <p className="subm-alert" role="alert">{message}</p>}
+      {data?.transfers?.filter((t) => t.waiting > 0).map((t) => (
+        <p key={t.id} className="subm-alert" role="status">在庫移管 {beanName(t.from)} → {beanName(t.to)}：{t.moved}袋移動済み。残り{t.waiting}袋は決済中・発送準備中の袋が戻りしだい自動で移動します（5分ごと）。</p>
+      ))}
       {data && (
         <ul className="ship-list">
           {data.products.map((p) => <ProductRow key={p.sku} p={p} statuses={data.statuses} onChanged={load} onSignedOut={onSignedOut} />)}
@@ -63,6 +66,7 @@ function ProductRow({ p, statuses, onChanged, onSignedOut }) {
         <span className="ship-status">{SALE_STATUS_TEXT[p.status] || p.status}</span>
       </div>
       <dl className="subm-facts">
+        <div><dt>お店の表示</dt><dd>{STOREFRONT_TEXT[p.storefront] || p.storefront}</dd></div>
         <div><dt>価格</dt><dd>¥{Number(p.price).toLocaleString("ja-JP")}</dd></div>
         <div><dt>在庫（空き）</dt><dd>{p.stock ? `${p.available} 袋（棚 ${p.stock.ready}・確保中 ${p.stock.held}・販売済み ${p.stock.sold}）` : "未登録（0袋）"}</dd></div>
       </dl>

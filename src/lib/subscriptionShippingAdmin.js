@@ -63,6 +63,8 @@ export const shippingApi = {
 
 // 販売中 / 売り切れ / COMING SOON (server/sale-status.js STATUSES).
 export const SALE_STATUS_TEXT = { on_sale: "販売中", sold_out: "売り切れ", coming_soon: "COMING SOON" };
+// What the store shows now (server/sale-status.js storefrontState; the same as the store page and Factory).
+export const STOREFRONT_TEXT = { on_sale: "購入できます", sold_out: "売り切れと表示", coming_soon: "COMING SOON と表示", hidden: "非表示", unknown: "確認中（販売しません）" };
 
 // The time the customer's email arrived, entered as Japan time (<input type="datetime-local">), sent with its offset.
 export const jstInputToIso = (value) => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) ? `${value}:00+09:00` : "");

@@ -491,6 +491,13 @@ if (INVENTORY_ENABLED) {
     }
   };
   setTimeout(() => applyApproved(1), 5 * 1000).unref?.();
+  // Bags held by a checkout or a 定期便 delivery at the first move are moved once released (server/product-transfers.js):
+  // checked every 5 minutes; a finished move costs one read.
+  setInterval(() => {
+    productTransfers.applyApprovedProductTransfers(db)
+      .then((results) => { for (const r of results) if (r.applied) console.log("Product stock transfer (top-up):", JSON.stringify({ id: r.id, quantity: r.quantity, toppedUp: r.toppedUp, complete: r.complete })); })
+      .catch((error) => console.error("Product stock transfer (top-up) failed:", error.message));
+  }, 5 * 60 * 1000).unref?.();
 }
 // Factory notices: shipping deadlines (due today/tomorrow, or past) and the retry of unsent notices, every 30 minutes.
 if (FACTORY_NOTIFY_ON) setInterval(() => factoryNotice(() => storeEvents.sweep(db)), 30 * 60 * 1000).unref?.();

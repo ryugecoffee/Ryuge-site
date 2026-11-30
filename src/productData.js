@@ -539,14 +539,15 @@ export const PRODUCT_DATA = {
       size: "100g",
       weight: "100g",
       weightG: 120, // 焙煎豆100g + 袋・梱包の概算値
-      title: { ja: "閻魔　パナマ タラマンカス農園 ゲイシャ", en: "ENMA Panama Talamancas Geisha", es: "ENMA Panamá Talamancas Geisha" },
+      // English: "Talamancas Farm", as the green-coffee listings spell it ("Panama Talamancas Farm Geisha Washed").
+      title: { ja: "閻魔　パナマ タラマンカス農園 ゲイシャ", en: "ENMA Panama Talamancas Farm Geisha", es: "ENMA Panamá Finca Talamancas Geisha" },
       summary: {
         ja: "パナマ タラマンカス農園のゲイシャ種。ウォッシュドで精製された、SHB規格の豆です。",
-        en: "Geisha from the Talamancas farm in Panama: washed, SHB grade.",
+        en: "Geisha from Talamancas Farm in Panama: washed, SHB grade.",
         es: "Geisha de la finca Talamancas, en Panamá: lavado, grado SHB.",
       },
       origin: { ja: "パナマ", en: "Panama", es: "Panamá" },
-      producer: { ja: "タラマンカス農園", en: "Talamancas farm", es: "Finca Talamancas" },
+      producer: { ja: "タラマンカス農園", en: "Talamancas Farm", es: "Finca Talamancas" },
       process: { ja: "ウォッシュド", en: "Washed", es: "Lavado" },
       variety: { ja: "ゲイシャ", en: "Geisha", es: "Geisha" },
       grade: { ja: "SHB", en: "SHB", es: "SHB" },
@@ -569,11 +570,13 @@ export const PRODUCT_DATA = {
       size: "100g",
       weight: "100g",
       weightG: 120, // 焙煎豆100g + 袋・梱包の概算値
-      title: { ja: "閻魔　ケニア キリニャガ マルキア", en: "ENMA Kenya Kirinyaga Markia", es: "ENMA Kenia Kirinyaga Markia" },
+      // マルキア: the supplier lists it in Japanese only (ケニア キリニャガ マルキア ウォッシュ AA); no official Latin spelling
+      // could be confirmed, so the English and Spanish names do not guess one (CEO 2026-11-30: confirm from the supplier).
+      title: { ja: "閻魔　ケニア キリニャガ マルキア", en: "ENMA Kenya Kirinyaga AA", es: "ENMA Kenia Kirinyaga AA" },
       summary: {
         ja: "ケニア キリニャガのマルキア。ウォッシュドで精製された、AA規格の豆です。",
-        en: "Markia from Kirinyaga, Kenya: washed, AA grade.",
-        es: "Markia de Kirinyaga, Kenia: lavado, grado AA.",
+        en: "From Kirinyaga, Kenya: washed, AA grade.",
+        es: "De Kirinyaga, Kenia: lavado, grado AA.",
       },
       origin: { ja: "ケニア キリニャガ", en: "Kirinyaga, Kenya", es: "Kirinyaga, Kenia" },
       process: { ja: "ウォッシュド", en: "Washed", es: "Lavado" },

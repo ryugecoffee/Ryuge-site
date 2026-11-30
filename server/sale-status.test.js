@@ -194,12 +194,104 @@ test("store: 禅の深煎り（ペルー） second with 「季節のおすすめ
   assert.equal(byId[KENYA].origin.ja, "ケニア キリニャガ");
   // The page: staff status wins once the server answered; COMING SOON and 売り切れ have no cart button.
   const page = fs.readFileSync(path.join(__dirname, "..", "src", "pages", "ProductsPage.jsx"), "utf8");
-  assert.match(page, /if \(sale === "coming_soon"\) return "comingSoon";/);
-  assert.match(page, /if \(sale === "sold_out"\) return "soldOut";/);
+  assert.match(page, /const stockStatus = \(item\) => stockStatusOf\(item, inventoryState\);/);
   assert.match(page, /stockStatus\(activeItem\) === "comingSoon" \? \(\s*<button className="modal-cta-link is-disabled" disabled>/);
   // The admin page has the tab; the routes are behind the staff sign-in of the shipping page.
   const admin = fs.readFileSync(path.join(__dirname, "..", "src", "pages", "SubscriptionShippingAdminPage.jsx"), "utf8");
   assert.match(admin, /products: "商品の販売状態"/);
   const fulfillment = fs.readFileSync(path.join(__dirname, "coffee-subscription-fulfillment.js"), "utf8");
   assert.ok(fulfillment.indexOf('require("./sale-status").addRoutes(router') > fulfillment.indexOf("router.use(auth.guard);"));
+});
+
+// ---- 2026-11-30 (2): no bag left behind, 在庫確認中 always recovers, one store state everywhere ----------------------
+
+test("held Peru bags at the move are moved once released; a sold one ends the move; nothing is left on the light roast", async () => {
+  // 2 bags held by a checkout at the first move: 13 move, 2 wait.
+  const db = fakeFirestore({ [`inventory/${PERU}`]: { ready: 15, held: 2, sold: 9 } });
+  const LOG = "inventoryTransfers/approved-2026-11-30-andes-blue-to-zen";
+  let [r] = await transfers.applyApprovedProductTransfers(db);
+  assert.deepEqual([r.quantity, r.shortBy, r.complete], [13, 2, false]);
+  assert.deepEqual((await transfers.transferStatus(db))[0], { id: "2026-11-30-andes-blue-to-zen", from: PERU, to: ZEN_PERU, maxQuantity: 15, status: "applied", moved: 13, waiting: 2, complete: false });
+  // Still held: nothing moves, the move stays open.
+  assert.equal((await transfers.applyApprovedProductTransfers(db))[0].reason, "WAITING_FOR_HELD");
+  // The checkout is abandoned: its 2 bags are released, and the next run moves them.
+  db.store.set(`inventory/${PERU}`, { ready: 2, held: 0, sold: 9 });
+  [r] = await transfers.applyApprovedProductTransfers(db);
+  assert.deepEqual([r.applied, r.toppedUp, r.quantity, r.shortBy, r.complete], [true, 2, 15, 0, true]);
+  assert.deepEqual([stock(db, PERU), stock(db, ZEN_PERU)], [{ ready: 0, held: 0, sold: 9 }, { ready: 15, held: 0, sold: 0 }]);
+  assert.equal(db.store.get(LOG).quantity, 15, "Factory reads the whole move");
+  assert.equal(db.store.get(LOG).moves.length, 2);
+  assert.equal((await transfers.applyApprovedProductTransfers(db))[0].reason, "ALREADY_DONE");
+  // Sales on the new product in between are kept: the top-up adds to ready only.
+  const busy = fakeFirestore({ [`inventory/${PERU}`]: { ready: 15, held: 1, sold: 0 } });
+  await transfers.applyApprovedProductTransfers(busy);
+  busy.store.set(`inventory/${ZEN_PERU}`, { ready: 10, held: 1, sold: 4 });
+  // The held bag was paid instead: it is sold on the light roast, nothing more can come back, the move is complete.
+  busy.store.set(`inventory/${PERU}`, { ready: 0, held: 0, sold: 1 });
+  [r] = await transfers.applyApprovedProductTransfers(busy);
+  assert.deepEqual([r.reason, r.quantity, r.shortBy, r.complete], ["COMPLETE", 14, 1, true]);
+  assert.deepEqual(stock(busy, ZEN_PERU), { ready: 10, held: 1, sold: 4 });
+  // The server checks every 5 minutes.
+  const source = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
+  assert.match(source, /setInterval\(\(\) => \{\n\s+productTransfers\.applyApprovedProductTransfers\(db\)/);
+});
+
+test("在庫確認中 recovers: no status from an older server uses the default; an unreadable status is asked again", async () => {
+  const { stockStatusOf, needsRecheck } = await import(path.join(__dirname, "..", "src", "lib", "saleState.js"));
+  const { PRODUCT_DATA } = await storefront();
+  const zen = PRODUCT_DATA.enma.find((p) => p.id === ZEN_PERU);
+  const geisha = PRODUCT_DATA.enma.find((p) => p.id === GEISHA);
+  const quantities = { [ZEN_PERU]: 15, [GEISHA]: 0 };
+  assert.equal(stockStatusOf(zen, { mode: "enabled", quantities, saleStatuses: null }), "available", "older server: the default, not 在庫確認中");
+  assert.equal(stockStatusOf(geisha, { mode: "enabled", quantities, saleStatuses: null }), "comingSoon");
+  assert.equal(stockStatusOf(zen, { mode: "enabled", quantities, saleStatuses: { [ZEN_PERU]: "unknown" } }), "checking");
+  assert.equal(needsRecheck({ mode: "enabled", saleStatuses: { [ZEN_PERU]: "unknown" } }), true);
+  assert.equal(needsRecheck({ mode: "unknown" }), true);
+  assert.equal(needsRecheck({ mode: "enabled", saleStatuses: { [ZEN_PERU]: "on_sale" } }), false);
+  const page = fs.readFileSync(path.join(__dirname, "..", "src", "pages", "ProductsPage.jsx"), "utf8");
+  assert.match(page, /if \(needsRecheck\(\{ mode: result\.kind, saleStatuses: statuses \}\)\) retryId = window\.setTimeout\(refreshInventory, 5000\);/);
+  // The server answers "unknown" (never a default) when it cannot read a status.
+  const server = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
+  assert.match(server, /\[id, "unknown"\]/);
+});
+
+test("one store state everywhere: store page, admin page / Factory, SEO and the AI concierge agree, for every status", async () => {
+  const { stockStatusOf, STOREFRONT_STATE } = await import(path.join(__dirname, "..", "src", "lib", "saleState.js"));
+  const { PRODUCT_DATA } = await storefront();
+  const { buildProductJsonLd } = await import(path.join(__dirname, "..", "src", "lib", "seo.js"));
+  const { buildCatalog } = await import(path.join(__dirname, "..", "api", "coffee-concierge.js"));
+  const flags = await sale.storefrontFlags();
+  const listed = PRODUCT_DATA.enma.filter((p) => !p.hidden);
+  const scenarios = [];
+  for (const status of ["on_sale", "sold_out", "coming_soon"]) {
+    for (const bags of [0, 4]) scenarios.push({ status, bags });
+  }
+  for (const { status, bags } of scenarios) {
+    const quantities = Object.fromEntries(listed.map((p) => [p.id, bags]));
+    const saleStatuses = Object.fromEntries(sale.controlledSkus().map((sku) => [sku, status]));
+    const inventory = { mode: "enabled", quantities, saleStatuses };
+    for (const p of listed) {
+      const shop = STOREFRONT_STATE[stockStatusOf(p, inventory)];
+      const server = sale.storefrontState({ sku: p.id, flags, sale: saleStatuses[p.id] ?? null, available: bags });
+      assert.equal(server, shop, `${p.id} (${status}, ${bags} bags): admin/Factory ${server}, store ${shop}`);
+    }
+    // SEO: in stock exactly when the store sells it.
+    const ld = buildProductJsonLd((p) => stockStatusOf(p, inventory)).itemListElement.map((e) => e.item);
+    for (const p of listed) {
+      const offer = ld.find((x) => x.name === p.title.ja)?.offers;
+      if (!offer) continue;
+      assert.equal(offer.availability === "https://schema.org/InStock", STOREFRONT_STATE[stockStatusOf(p, inventory)] === "on_sale", `${p.id} JSON-LD (${status}, ${bags})`);
+    }
+    // The concierge: the Geisha line says COMING SOON / 売り切れ / nothing, as the store does.
+    const line = buildCatalog(inventory).split("\n").find((l) => l.includes("ゲイシャ"));
+    const expected = { coming_soon: /COMING SOON・現在は注文不可/, sold_out: /売り切れ（提案しない）/ }[status] || (bags ? null : /売り切れ/);
+    if (expected) assert.match(line, expected, `${status} ${bags}`);
+    else assert.doesNotMatch(line, /※(売り切れ|COMING SOON|販売状況を確認中)/, `${status} ${bags}`);
+  }
+  // No answer from the payment server: the concierge offers nothing counted as buyable.
+  const offline = buildCatalog({ mode: "unknown" });
+  assert.match(offline.split("\n").find((l) => l.includes("禅の深煎り（ペルー）")), /販売状況を確認中/);
+  // The concierge asks the payment server on every chat (no catalogue frozen at deploy).
+  const concierge = fs.readFileSync(path.join(__dirname, "..", "api", "coffee-concierge.js"), "utf8");
+  assert.match(concierge, /system: systemPrompt\(await storeInventory\(\)\),/);
 });

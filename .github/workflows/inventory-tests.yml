@@ -125,6 +125,7 @@ on:
       - 'server/product-transfers.js'
       - 'src/components/ProductSalesPanel.jsx'
       - 'docs/product-sale-status.md'
+      - 'src/lib/saleState.js'
 permissions:
   contents: read
 jobs:
@@ -183,7 +184,7 @@ jobs:
           src/lib/coffeeSubscriptionAccount.js src/lib/coffeeSubscriptionTerms.js src/pages/SubscriptionApplyPage.jsx src/pages/SubscriptionManagePage.jsx
           src/lib/subscriptionShippingAdmin.js src/pages/SubscriptionShippingAdminPage.jsx src/lib/cartExpiry.js src/components/CartExpiryNotice.jsx
           server/featured.js server/featured-stock.js src/productData.js api/coffee-concierge.js
-          server/sale-status.js server/product-transfers.js src/components/ProductSalesPanel.jsx
+          server/sale-status.js server/product-transfers.js src/components/ProductSalesPanel.jsx src/lib/saleState.js src/lib/seo.js
           src/components/StoreStory.jsx src/lib/siteLinks.js src/lib/storeAccess.js src/pages/AccessSection.jsx src/App.jsx
           server/*.test.js
       - name: Build site preview

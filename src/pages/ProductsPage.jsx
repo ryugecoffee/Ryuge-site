@@ -5,9 +5,11 @@ import { useLocation } from "react-router-dom";
 import SiteFooter from "../components/SiteFooter";
 import BeanConcierge from "../components/BeanConcierge";
 import StoreStory from "../components/StoreStory";
-import { PRODUCT_DATA, PRODUCT_SECTIONS, DETAIL_TEXT, ROAST_LEVEL, SUBSCRIPTIONS_PAUSED, SUBSCRIPTIONS_PAUSED_SHORT_TEXT, COFFEE_SUBSCRIPTION, FEATURED_COFFEE, loc } from "../productData";
+import { PRODUCT_DATA, PRODUCT_SECTIONS, DETAIL_TEXT, ROAST_LEVEL, SUBSCRIPTIONS_PAUSED, SUBSCRIPTIONS_PAUSED_SHORT_TEXT, COFFEE_SUBSCRIPTION, loc } from "../productData";
 import CoffeeSubscriptionDetail from "../components/CoffeeSubscriptionDetail";
 import { useCart } from "../CartContext";
+import { INVENTORY_MANAGED_SKUS, stockStatusOf, needsRecheck } from "../lib/saleState";
+import { updateProductJsonLd } from "../lib/seo";
 import { trackViewItem } from "../lib/analytics";
 
 // The top of the store page (/ and /products): the photograph and words of the former top page, then the products.
@@ -53,13 +55,8 @@ const PAGE_TEXT = {
   },
 };
 
-// Temporary checkout preview handles only these two stocked coffee SKUs.
-// Do not infer "sold out" for untracked products from a missing API quantity.
-// Must equal the products with managedStock: true in server/catalog.js (a server test checks it). The featured slot's
-// SKU (「今、飲んでほしい珈琲」, server/featured-coffee.json) is added from the setting, so changing the coffee needs no edit here.
-const INVENTORY_MANAGED_SKUS = new Set([FEATURED_COFFEE.sku, "enma-karamo", "enma-kindiio", "enma-coffee-bag", "enma-zen-dark-roast", "enma-amarelo-bourbon", "enma-jimma", "enma-quequesques", "enma-andes-blue", "enma-zen-andes-blue", "enma-panama-talamancas-geisha", "enma-kenya-kirinyaga-markia", "mokkan-oku-yame-hojicha", "mokkan-oku-yame-genmaicha"]);
-// Sold only while the payment server has inventory on (a sales cap must hold): requiresInventory in server/catalog.js.
-const REQUIRES_INVENTORY_SKUS = new Set([FEATURED_COFFEE.sku, "enma-zen-dark-roast", "enma-amarelo-bourbon", "enma-jimma", "enma-quequesques", "enma-andes-blue", "enma-zen-andes-blue", "enma-panama-talamancas-geisha", "enma-kenya-kirinyaga-markia", "mokkan-oku-yame-hojicha", "mokkan-oku-yame-genmaicha"]);
+// Which products are stock-counted, and the store state of each (販売中・売り切れ・COMING SOON・在庫確認中), come from
+// src/lib/saleState.js: the same rules the structured data (SEO) and the AI bean concierge use.
 // Promotional beans: at most 2 bags per customer (the payment server enforces it across orders).
 const PROMO_MAX_BAGS = 2;
 
@@ -132,8 +129,14 @@ export default function ProductsPage({ lang }) {
       // Never sell past zero: anything but a complete, enabled answer keeps managed items closed.
       setInventoryMode(result.kind);
       setInventoryAvailability(result.kind === "enabled" ? result.quantities : null);
-      setSaleStatuses(result.kind === "enabled" && body?.saleStatuses && typeof body.saleStatuses === "object" ? body.saleStatuses : null);
+      const statuses = result.kind === "enabled" && body?.saleStatuses && typeof body.saleStatuses === "object" ? body.saleStatuses : null;
+      setSaleStatuses(statuses);
+      // 在庫確認中 never stays: an incomplete answer, or a sale status the server could not read, is asked again in 5 s
+      // (then every 30 s as usual).
+      window.clearTimeout(retryId);
+      if (needsRecheck({ mode: result.kind, saleStatuses: statuses })) retryId = window.setTimeout(refreshInventory, 5000);
     };
+    let retryId = 0;
     refreshInventory();
     const onFocus = () => refreshInventory();
     const intervalId = window.setInterval(refreshInventory, 30000);
@@ -142,26 +145,17 @@ export default function ProductsPage({ lang }) {
       active = false;
       controller.abort();
       window.clearInterval(intervalId);
+      window.clearTimeout(retryId);
       window.removeEventListener("focus", onFocus);
     };
   }, []);
 
-  const stockStatus = (item) => {
-    // A product under sale control follows the status set by staff once the server has answered; on sale, the stock decides.
-    if (item.saleControl && inventoryMode === "enabled" && inventoryAvailability) {
-      const sale = saleStatuses?.[item.id];
-      if (sale === "coming_soon") return "comingSoon";
-      if (sale === "sold_out") return "soldOut";
-      if (sale !== "on_sale") return "checking";
-      return inventoryAvailability[item.id] === 0 ? "soldOut" : "available";
-    }
-    if (item.comingSoon) return "comingSoon";
-    if (item.isSoldOut) return "soldOut";
-    if (!INVENTORY_MANAGED_SKUS.has(item.id)) return "unmanaged";
-    if (inventoryMode === "disabled") return REQUIRES_INVENTORY_SKUS.has(item.id) ? "comingSoon" : "unmanaged";
-    if (inventoryMode !== "enabled" || !inventoryAvailability) return "checking";
-    return inventoryAvailability[item.id] === 0 ? "soldOut" : "available";
-  };
+  const inventoryState = { mode: inventoryMode, quantities: inventoryAvailability, saleStatuses };
+  const stockStatus = (item) => stockStatusOf(item, inventoryState);
+  // The structured data (SEO) says what the store says: in stock, sold out or not yet on sale.
+  useEffect(() => {
+    updateProductJsonLd((item) => stockStatusOf(item, { mode: inventoryMode, quantities: inventoryAvailability, saleStatuses }));
+  }, [inventoryMode, inventoryAvailability, saleStatuses]);
 
 
 

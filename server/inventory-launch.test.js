@@ -12,7 +12,8 @@ test("only counted, packed products are stock-gated; the storefront and the serv
   const priced = priceItems([{ id: "enma-karamo", quantity: 2 }, { id: "enma-coffee-bag", quantity: 1 }, { id: "woodbox-tea-bag", quantity: 1 }]);
   assert.deepEqual(managedItems(priced), [{ id: "enma-karamo", quantity: 2 }, { id: "enma-coffee-bag", quantity: 1 }],
     "the coffee bag is counted stock (CEO 2026-11-17); the hojicha bag has no stock record, gating it would refuse every order");
-  const page = fs.readFileSync(path.join(__dirname, "..", "src", "pages", "ProductsPage.jsx"), "utf8");
+  // The lists live in src/lib/saleState.js (shared by the store page, its structured data and the AI concierge).
+  const page = fs.readFileSync(path.join(__dirname, "..", "src", "lib", "saleState.js"), "utf8");
   // The featured slot's SKU comes from the setting (FEATURED_COFFEE.sku), the rest are listed by name.
   const { PRODUCT_DATA, FEATURED_COFFEE } = await import(path.join(__dirname, "..", "src", "productData.js"));
   const skuSet = (name) => {
@@ -83,12 +84,14 @@ test("reconciliation needs no composite Firestore index and only touches reserva
   assert.deepEqual(results, [{ id: "a0000000-0000-4000-8000-000000000001", action: "pending-reconciliation" }]);
 });
 
-test("the coffee bag: counted with inventory on, and still on sale with inventory off (never stopped by this change)", () => {
+test("the coffee bag: counted with inventory on, and still on sale with inventory off (never stopped by this change)", async () => {
   const { CATALOG: catalog } = require("./catalog");
   assert.equal(catalog["enma-coffee-bag"].managedStock, true);
   assert.notEqual(catalog["enma-coffee-bag"].requiresInventory, true, "inventory off must not stop the coffee bag");
   assert.equal(catalog["enma-coffee-bag"].availableForSale, true);
-  const page = fs.readFileSync(path.join(__dirname, "..", "src", "pages", "ProductsPage.jsx"), "utf8");
-  // With inventory off, a managed product that does not require inventory is shown as on sale ("unmanaged").
-  assert.match(page, /if \(inventoryMode === "disabled"\) return REQUIRES_INVENTORY_SKUS\.has\(item\.id\) \? "comingSoon" : "unmanaged";/);
+  // With inventory off, a managed product that does not require inventory is shown as on sale ("unmanaged"), the store
+  // state shared by the store page, its structured data and the AI concierge (src/lib/saleState.js).
+  const { stockStatusOf } = await import(path.join(__dirname, "..", "src", "lib", "saleState.js"));
+  assert.equal(stockStatusOf({ id: "enma-coffee-bag" }, { mode: "disabled" }), "unmanaged");
+  assert.equal(stockStatusOf({ id: "enma-jimma" }, { mode: "disabled" }), "comingSoon");
 });
