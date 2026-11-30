@@ -5,7 +5,7 @@
 | ドメイン | 役割 | 状態 |
 |---|---|---|
 | `ryuge.biz` | 株式会社龍華 コーポレートサイト（将来） | **当面は今の EC のまま**。削除・転送・切り替えはしない |
-| `coffee.ryuge.biz` | 龍華珈琲 オンラインショップ | 今の EC と**同じもの**を公開する（同じ Vercel プロジェクト・同じデプロイ） |
+| `coffee.ryuge.biz` | 龍華珈琲 オンラインショップ（**正式なショップURL：`https://coffee.ryuge.biz/`**） | 今の EC と**同じもの**を公開する（同じ Vercel プロジェクト・同じデプロイ）。2026-11-30 から canonical・サイトマップはこちら |
 
 EC・決済サーバー・DB（Firestore）・在庫・Stripe・定期便は **1つだけ**です。2つ目の EC は作りません。
 
@@ -33,9 +33,9 @@ EC・決済サーバー・DB（Firestore）・在庫・Stripe・定期便は **1
 | 画像 | すべて相対パス（`/images/...`）。両方のホストで表示される | 不要 |
 | QR の転送（`/qr`・`/visit`） | パスの転送なので両方のホストで動く | 不要 |
 | カート | ブラウザの localStorage（ホストごとに別）。ホストをまたぐとカートは引き継がれない | 仕様として許容（30分で消える一時データ） |
-| canonical・og:url | `index.html` は全ページ `https://ryuge.biz/` 固定だった | **変更**：ページごとに `https://ryuge.biz/<パス>` を設定（`src/lib/canonical.js`）。どちらのホストで開いても正規 URL は ryuge.biz |
-| サイトマップ・robots.txt | `ryuge.biz` のみ記載 | 変更しない（正規 URL を維持） |
-| 構造化データ | `ryuge.biz` 固定 | 変更しない |
+| canonical・og:url | `index.html` は全ページ `https://ryuge.biz/` 固定だった | **変更**：ページごとに正規 URL を設定（`src/lib/canonical.js`）。2026-11-30 以降は `https://coffee.ryuge.biz/<パス>`（`/products` は `/` と同じページなので `https://coffee.ryuge.biz/`）。どちらのホストで開いても同じ |
+| サイトマップ・robots.txt | `ryuge.biz` のみ記載だった | 2026-11-30 に `coffee.ryuge.biz` へ切り替え（`/products` は `/` と同じページなので載せない） |
+| 構造化データ・SNS の共有画像 | `ryuge.biz` 固定（共有画像 `stairs.jpg` は存在しなかった） | 2026-11-30 に `coffee.ryuge.biz` と既存の `hero.jpg` に変更 |
 
 ## 3. Stripe・定期便
 
@@ -88,7 +88,7 @@ ryuge.biz・www.ryuge.biz の設定は**触らない**。
 
 前提：coffee.ryuge.biz で一定期間、問題なく販売できていること。
 
-1. **正規 URL を coffee.ryuge.biz に**：`src/lib/canonical.js` の `CANONICAL_ORIGIN`、`index.html`（canonical・og・構造化データ）、`src/lib/seo.js`、`public/sitemap.xml`、`public/robots.txt` を `https://coffee.ryuge.biz` に変更。
+1. ~~**正規 URL を coffee.ryuge.biz に**~~ **済（2026-11-30）**：`src/lib/canonical.js` の `CANONICAL_ORIGIN`、`index.html`（canonical・og・構造化データ）、`src/lib/seo.js`、`public/sitemap.xml`、`public/robots.txt` を `https://coffee.ryuge.biz` に変更。
 2. **サーバーの戻り先**：Render の `SITE_URL` を `https://coffee.ryuge.biz` に変更（定期便の Checkout 完了・キャンセル、顧客ポータル、メール内リンク、発送管理のログインリンク）。Stripe の顧客ポータル設定のリンク（プライバシー・規約）があれば同様に変更。
 3. **特商法表記**：`src/pages/LegalNotice.jsx` の URL（`https://www.ryuge.biz`）を変更。
 4. **Search Console**：`coffee.ryuge.biz` を確認し、新しいサイトマップを送信。ryuge.biz のプロパティで「アドレス変更」は**使わない**（ryuge.biz はコーポレートサイトとして残るため）。ページ単位の 301 で移す。
@@ -122,3 +122,11 @@ coffee.ryuge.biz を「龍華珈琲の紹介と販売」に特化するため、
 - 商品カード・在庫・購入制限・送料・決済・定期便・商品詳細は変更なし（`ProductsPage.jsx` の上下に要素を足しただけ）。
 - 会社紹介は `src/lib/siteLinks.js` の `CORPORATE_SITE_URL`（`https://ryuge.biz/`）へのリンクのみ。コーポレートサイトが ryuge.biz に公開されるまでは、このリンクはストア自身を開く。
 - 使っている写真はすべて既存の `public/images/` のもの（`server/store-page.test.js` が確認）。
+
+## 10. 正規 URL の切り替え（2026-11-30、移行計画の 1. のみ）
+
+正式なショップ URL は `https://coffee.ryuge.biz/`。canonical・og:url・構造化データ・サイトマップ・robots.txt を coffee.ryuge.biz に切り替えた。
+
+- ryuge.biz は**今まで通り同じ EC を表示**し、転送もしない。canonical が coffee.ryuge.biz を指すので、検索結果は少しずつ coffee.ryuge.biz に移る（コーポレートサイトへの切り替え前に済ませておく順序）。
+- `/products` は `/` と同じページなので canonical は `https://coffee.ryuge.biz/`。`/products`・`/qr`・`/visit` の URL と転送はそのまま。
+- **まだ行っていない移行手順**（8. の 2〜8）：Render の `SITE_URL`（定期便の Stripe Checkout の戻り先・メール内リンク。ryuge.biz が EC を表示している間は問題ない）、特商法表記の URL、Search Console（`coffee.ryuge.biz` のサイトマップ送信）、ryuge.biz からの 301、Factory の登録先。

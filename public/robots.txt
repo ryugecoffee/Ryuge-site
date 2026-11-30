@@ -6,4 +6,4 @@ Disallow: /inventory
 Disallow: /wholesale
 Disallow: /admin
 
-Sitemap: https://ryuge.biz/sitemap.xml
+Sitemap: https://coffee.ryuge.biz/sitemap.xml
