@@ -41,7 +41,9 @@ function ProductRow({ p, statuses, onChanged, onSignedOut }) {
     setState({ busy: true, message: "", ok: "" });
     const r = await call(idFor(key));
     if (r.status === 200) {
-      delete ids.current[key];
+      // Every saved request id is dropped after a success: a later, deliberate press is always a new request (an id kept
+      // from an earlier attempt could otherwise be answered "already done" and change nothing).
+      ids.current = {};
       setState({ busy: false, message: "", ok: r.body.applied === false ? `${okText}（変更はありませんでした）` : okText });
       onChanged();
       return;

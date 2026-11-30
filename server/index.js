@@ -642,12 +642,15 @@ app.get("/inventory/availability", async (req, res) => {
 // The amount is decided only by quoteOrder (server/quote.js): products and prices from the server catalogue, shipping
 // from the destination (domestic prefecture, or an enabled country and the packed weight), limits and coupon.
 // The browser sends product ids, quantities, destination and coupon code; everything else is ignored.
-function quoteRequest(body) {
+// catalog: the catalogue as sold now (saleStatus.cartCatalog: products under sale control on sale only while staff have
+// them 販売中). Every route that prices a cart passes it, so a product switched on sale can be bought and one switched to
+// COMING SOON or 売り切れ is refused, by the same price list.
+function quoteRequest(body, catalog) {
   return quoteOrder(body?.items, {
     countryCode: body?.countryCode || "JP",
     prefecture: body?.prefecture || "",
     couponCode: body?.couponCode || "",
-  });
+  }, undefined, catalog);
 }
 
 function quoteErrorResponse(res, error) {
@@ -668,18 +671,9 @@ function publicQuote(quote) {
 }
 
 // Price shown before payment (the same calculation as the payment itself).
-// A product under sale control (server/sale-status.js) is sold only while staff have it 販売中: COMING SOON and 売り切れ
-// are refused here, before any amount is shown or charged, as a product off sale is.
-async function notSelling(items) {
-  if (!items.some((item) => saleStatus.isControlled(item.id))) return false;
-  const selling = await saleStatus.sellingCatalog(db);
-  return items.some((item) => selling[item.id]?.availableForSale !== true);
-}
-
 app.post("/quote", async (req, res) => {
   try {
-    const quote = quoteRequest(req.body);
-    if (await notSelling(quote.items)) return res.status(400).json({ error: "PRODUCT_NOT_AVAILABLE" });
+    const quote = quoteRequest(req.body, await saleStatus.cartCatalog(db, req.body?.items));
     return res.json(publicQuote(quote));
   } catch (error) {
     if (quoteErrorResponse(res, error)) return;
@@ -693,12 +687,11 @@ app.post("/create-payment-intent", async (req, res) => {
     const { email, name, address, postalCode } = req.body || {};
     let quote;
     try {
-      quote = quoteRequest(req.body);
+      quote = quoteRequest(req.body, await saleStatus.cartCatalog(db, req.body?.items));
     } catch (error) {
       if (quoteErrorResponse(res, error)) return;
       throw error;
     }
-    if (await notSelling(quote.items)) return res.status(400).json({ error: "PRODUCT_NOT_AVAILABLE" });
     if (INVENTORY_ENABLED && !INVENTORY_STRIPE_WEBHOOK_SECRET) {
       return res.status(503).json({ error: "WEBHOOK_NOT_CONFIGURED" });
     }
@@ -766,9 +759,9 @@ app.post("/create-payment-intent", async (req, res) => {
 });
 
 // Older storefront builds ask only for the shipping fee; answered from the same quote.
-app.post("/calc-shipping", (req, res) => {
+app.post("/calc-shipping", async (req, res) => {
   try {
-    return res.json({ shipping: quoteRequest(req.body).shipping });
+    return res.json({ shipping: quoteRequest(req.body, await saleStatus.cartCatalog(db, req.body?.items)).shipping });
   } catch (error) {
     if (error instanceof QuoteError) return res.json({ error: error.code, contact: error.contact });
     return res.status(500).json({ error: "QUOTE_FAILED" });

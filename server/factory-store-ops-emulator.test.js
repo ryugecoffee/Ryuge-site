@@ -324,7 +324,7 @@ test("inventory.status: a ledger built by the shop's own steps agrees with its r
   const preparing = await signUp(s2, 1);
   await f.prepareShipment(own, { shipmentId: preparing, skus: ["enma-jimma", "enma-amarelo-bourbon"], requestId: `req-${tag}-p2`, actor }, { now: NOW });
   const cancelled = await signUp(s3, 1);
-  await f.prepareShipment(own, { shipmentId: cancelled, skus: ["enma-karamo", "enma-andes-blue"], requestId: `req-${tag}-p3`, actor }, { now: NOW });
+  await f.prepareShipment(own, { shipmentId: cancelled, skus: ["enma-karamo", "enma-quequesques"], requestId: `req-${tag}-p3`, actor }, { now: NOW });
   assert.equal((await stock("enma-karamo")).held, 1);
   await ops.cancelSubscription({ db: own, stripe, subscriptionId: s3, now: NOW });
   assert.equal((await own.collection(records.SHIPMENTS).doc(cancelled).get()).data().status, "cancelled_before_shipping");
@@ -340,7 +340,8 @@ test("inventory.status: a ledger built by the shop's own steps agrees with its r
   assert.deepEqual(item("enma-jimma"), [12, 1, 2, 11, "in_stock"], "10 + 4 arrived − 2 paid; 1 held for the delivery being prepared");
   assert.deepEqual(item("enma-karamo"), [5, 0, 1, 5, "in_stock"], "1 shipped; the cancelled delivery's bag given back");
   assert.deepEqual(item("enma-kindiio"), [5, 0, 1, 5, "in_stock"]);
-  assert.deepEqual(item("enma-andes-blue"), [5, 0, 0, 5, "in_stock"]);
+  // 2026-11-30: the Peru light roast is off sale (its bags moved to 禅の深煎り（ペルー））; its record is still reconciled.
+  assert.deepEqual(item("enma-andes-blue"), [5, 0, 0, 5, "not_for_sale"]);
   assert.deepEqual(item("enma-featured-quequesques"), [15, 2, 0, 13, "in_stock"], "moved in, 2 held by the open checkout");
   assert.deepEqual(item("enma-quequesques"), [5, 0, 0, 5, "not_for_sale"], "the regular product: what was not moved");
   assert.deepEqual(item("enma-zen-dark-roast"), [3, 0, 1, 3, "not_for_sale"]);

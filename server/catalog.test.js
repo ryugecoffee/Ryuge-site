@@ -61,9 +61,9 @@ test("the server catalogue matches the storefront: same price, and on sale exact
 test("checkout always prices from the catalogue, with inventory on or off", () => {
   const source = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
   const route = source.slice(source.indexOf('app.post("/create-payment-intent"'), source.indexOf('app.post("/calc-shipping"'));
-  assert.match(route, /quote = quoteRequest\(req\.body\);/);
+  assert.match(route, /quote = quoteRequest\(req\.body, await saleStatus\.cartCatalog\(db, req\.body\?\.items\)\);/);
   assert.doesNotMatch(route, /Array\.isArray\(items\) \? items : \[\]/, "the browser cart is never used as is");
-  assert.ok(route.indexOf("quoteRequest(req.body)") < route.indexOf("if (INVENTORY_ENABLED"), "priced before any inventory branch");
+  assert.ok(route.indexOf("quoteRequest(req.body,") > 0 && route.indexOf("quoteRequest(req.body,") < route.indexOf("if (INVENTORY_ENABLED"), "priced before any inventory branch");
   assert.match(route, /amount: quote\.total,/);
   assert.match(route, /items: itemsMetadata\(quote\.items\),/);
   assert.match(source, /return quoteOrder\(body\?\.items, \{/, "the quote takes items, destination and coupon only");

@@ -278,7 +278,7 @@ async function status(db, { lowThreshold = DEFAULT_LOW, now = Date.now(), invent
     // storefront: what the store shows now (the same rules as the store page and the admin page).
     return { sku, name: name(sku), kind: p?.kind || "beans", forSale, featured: p ? p.featured === true : true, lot,
       ready: c ? c.ready : 0, held: c ? c.held : 0, sold: c ? c.sold : 0, available, state: stateOf({ forSale, available }, lowThreshold),
-      saleStatus: controlled ? sale || "unknown" : null, storefront: flags ? saleStatus.storefrontState({ sku, flags, sale, available, catalog }) : "unknown" };
+      saleStatus: controlled ? sale || "unknown" : null, storefront: flags ? saleStatus.storefrontState({ sku, flags, sale, available, catalog, inventoryEnabled }) : "unknown" };
   });
   const lotRows = Object.keys(lots).map((lot) => {
     const c = lots[lot];

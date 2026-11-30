@@ -31,7 +31,9 @@ const BASE_CATALOG = Object.freeze({
   "enma-quequesques": { price: 1000, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: true, managedStock: true, requiresInventory: true },
   // CEO 2026-11-30: the regular light roast is sold out; its 15 free bags moved to 禅の深煎り（ペルー） below
   // (server/product-transfers.js). Off sale; its stock record and past orders stay.
-  "enma-andes-blue": { price: 1500, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: false, managedStock: true, requiresInventory: true },
+  // Not a 定期便 bean any more (subscriptionBean): a bag released by a checkout must not be held again for a delivery
+  // before the approved move takes it (deliveries already being prepared ship as before).
+  "enma-andes-blue": { price: 1500, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: false, managedStock: true, requiresInventory: true, subscriptionBean: false },
   // 閻魔 禅の深煎り（ペルー アンデスブルー）, CEO 2026-11-30: the same Peru Andes Blue beans, roasted dark, ¥1,000, 「季節のおすすめ」.
   // Its own SKU and stock record: never the earlier Brazil 禅の深煎り (enma-zen-dark-roast, its lot brazil-amarelo-bourbon and
   // its promo limit), never in a lot. Its first stock is moved, not registered: stockFrom names the only product its bags may

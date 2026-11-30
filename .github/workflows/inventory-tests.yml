@@ -200,7 +200,7 @@ jobs:
         run: >
           npx --yes firebase-tools@13.35.1 emulators:exec --only firestore
           --project demo-ryuge-inventory
-          "node --test --test-concurrency=1 server/inventory-firestore-emulator.test.js server/coffee-subscription-emulator.test.js server/coffee-subscription-fulfillment-emulator.test.js server/order-fulfillment-emulator.test.js server/factory-store-ops-emulator.test.js"
+          "node --test --test-concurrency=1 server/inventory-firestore-emulator.test.js server/coffee-subscription-emulator.test.js server/coffee-subscription-fulfillment-emulator.test.js server/order-fulfillment-emulator.test.js server/factory-store-ops-emulator.test.js server/sale-status-emulator.test.js"
       # Factory orders and shipping, notices (2026-11-22): their own step, so the unit test list above stays as it is.
       - name: Unit tests (Factory store operations and notices)
         run: node --test server/factory-store-ops.test.js

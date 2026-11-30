@@ -78,6 +78,13 @@ async function sellingCatalog(db, catalog = CATALOG) {
   return Object.freeze(out);
 }
 
+// The catalogue to price a browser cart with: the selling catalogue when the cart holds a product under sale control
+// (one read per such product), otherwise the fixed one (no read).
+async function cartCatalog(db, items, catalog = CATALOG) {
+  const ids = Array.isArray(items) ? items.map((item) => String(item?.id || "")) : [];
+  return ids.some((id) => isControlled(id, catalog)) ? sellingCatalog(db, catalog) : catalog;
+}
+
 const stockRef = (db, sku) => db.collection("inventory").doc(sku);
 const countsOf = (snap) => {
   if (!snap.exists) return null;
@@ -178,9 +185,15 @@ function storefrontFlags() {
 }
 
 // sale: the status of a product under sale control (or null when it could not be read); available: free bags.
-function storefrontState({ sku, flags, sale, available, catalog = CATALOG }) {
+// inventoryEnabled false: the store reads no counts and shows products sold only with inventory on as COMING SOON.
+function storefrontState({ sku, flags, sale, available, catalog = CATALOG, inventoryEnabled = true }) {
   const f = flags?.[sku];
   if (!f || f.hidden) return "hidden";
+  if (!inventoryEnabled) {
+    if (f.comingSoon) return "coming_soon";
+    if (f.isSoldOut) return "sold_out";
+    return catalog[sku]?.requiresInventory === true ? "coming_soon" : "on_sale";
+  }
   if (isControlled(sku, catalog)) {
     if (!STATUSES.includes(sale)) return "unknown";
     if (sale !== "on_sale") return sale;
@@ -208,5 +221,5 @@ function addRoutes(router, { getDb, clock = Date.now, log = console }) {
 
 module.exports = {
   STATUSES, COLLECTION, LOG_COLLECTION, MAX_STOCK_IN, SaleStatusError, controlledSkus, isControlled, defaultStatusOf, validateSaleControl,
-  readStatuses, publicStatuses, sellingCatalog, setStatus, registerRoastedStock, adminList, addRoutes, storefrontFlags, storefrontState,
+  readStatuses, publicStatuses, sellingCatalog, cartCatalog, setStatus, registerRoastedStock, adminList, addRoutes, storefrontFlags, storefrontState,
 };

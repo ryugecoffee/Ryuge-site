@@ -69,13 +69,13 @@ test("checkout: COMING SOON and sold-out Peru light roast are refused before any
   const q = quoteOrder([{ id: ZEN_PERU, quantity: 2, price: 1 }], { prefecture: "東京都" });
   assert.deepEqual([q.subtotal, q.shipping, q.total, q.shippingDetail.method], [2000, 250, 2250, "letterpack_light"]);
   assert.equal(quoteOrder([{ id: ZEN_PERU, quantity: 3 }], { prefecture: "東京都" }).subtotal, 3000, "no 2-bag limit");
-  // The payment server checks the status on every quote and checkout, before the inventory branch.
+  // Every route that prices a cart prices it from the catalogue as sold now (staff-set status), before stock or Stripe.
   const source = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
+  const priced = /quoteRequest\(req\.body, await saleStatus\.cartCatalog\(db, req\.body\?\.items\)\)/g;
+  assert.equal(source.match(priced).length, 3, "/quote, /create-payment-intent and /calc-shipping");
+  assert.equal(source.match(/quoteRequest\(/g).length, 4, "the function and those three calls, nothing else");
   const route = source.slice(source.indexOf('app.post("/create-payment-intent"'), source.indexOf('app.post("/calc-shipping"'));
-  assert.ok(route.indexOf("if (await notSelling(quote.items)) return res.status(400).json({ error: \"PRODUCT_NOT_AVAILABLE\" });") > 0);
-  assert.ok(route.indexOf("notSelling(quote.items)") < route.indexOf("inventory.reserve("), "refused before any bag is held");
-  const quote = source.slice(source.indexOf('app.post("/quote"'), source.indexOf('app.post("/create-payment-intent"'));
-  assert.match(quote, /if \(await notSelling\(quote\.items\)\) return res\.status\(400\)/);
+  assert.ok(route.search(priced) < route.indexOf("inventory.reserve("), "priced before any bag is held");
 });
 
 test("status: defaults, staff changes (once per request), on sale only with a free bag, fail closed", async () => {
@@ -83,6 +83,10 @@ test("status: defaults, staff changes (once per request), on sale only with a fr
   assert.deepEqual(await sale.publicStatuses(db, [ZEN_PERU, GEISHA, KENYA, "enma-jimma"]), { [ZEN_PERU]: "on_sale", [GEISHA]: "coming_soon", [KENYA]: "coming_soon" });
   let selling = await sale.sellingCatalog(db);
   assert.deepEqual([selling[ZEN_PERU].availableForSale, selling[GEISHA].availableForSale, selling["enma-jimma"].availableForSale], [true, false, true]);
+  // The real pricing path (server/index.js quoteRequest with cartCatalog): COMING SOON refused, others not even read.
+  const comingSoonCatalog = await sale.cartCatalog(db, [{ id: GEISHA, quantity: 1 }]);
+  assert.throws(() => quoteOrder([{ id: GEISHA, quantity: 1 }], { prefecture: "東京都" }, undefined, comingSoonCatalog), /PRODUCT_NOT_AVAILABLE/);
+  assert.equal(await sale.cartCatalog(db, [{ id: "enma-jimma", quantity: 1 }]), CATALOG, "no controlled product: the fixed catalogue, no read");
   // Launch Geisha: refused without roasted bags; register 10 bags, then on sale.
   await assert.rejects(sale.setStatus(db, { sku: GEISHA, status: "on_sale", requestId: "req-geisha-on-1", actor: ACTOR }), /ON_SALE_NEEDS_STOCK/);
   assert.equal(db.store.has(`${sale.COLLECTION}/${GEISHA}`), false, "nothing written");
@@ -97,7 +101,8 @@ test("status: defaults, staff changes (once per request), on sale only with a fr
   assert.equal((await sale.setStatus(db, { sku: GEISHA, status: "on_sale", requestId: "req-geisha-on-2", actor: ACTOR })).applied, true);
   selling = await sale.sellingCatalog(db);
   assert.equal(selling[GEISHA].availableForSale, true);
-  assert.equal(quoteOrder([{ id: GEISHA, quantity: 1 }], { prefecture: "東京都" }, undefined, selling).subtotal, 3500);
+  const cart = [{ id: GEISHA, quantity: 1 }];
+  assert.equal(quoteOrder(cart, { prefecture: "東京都" }, undefined, await sale.cartCatalog(db, cart)).subtotal, 3500, "switched on sale: bought at ¥3,500");
   assert.ok(await reserve(db, [{ id: GEISHA, quantity: 1 }]), "checkout can now hold a roasted bag");
   // Staff mark it 売り切れ: refused at once, the bags stay.
   await sale.setStatus(db, { sku: GEISHA, status: "sold_out", requestId: "req-geisha-out-1", actor: ACTOR });
@@ -159,13 +164,13 @@ test("Peru light roast → 禅の深煎り（ペルー）: the approved 15 free 
   assert.match(source, /const productResults = await productTransfers\.applyApprovedProductTransfers\(db\);/);
 });
 
-test("no double counting elsewhere: not initial stock, not a 定期便 bean; the Peru light roast's own bags stay a 定期便 bean", () => {
+test("no double counting elsewhere: not initial stock, not a 定期便 bean (nor the Peru light roast, whose bags are moving)", () => {
   for (const sku of [ZEN_PERU, GEISHA, KENYA]) {
     assert.ok(!allowedPaths().includes(`inventory/${sku}`), `${sku} is not registered as initial stock`);
     assert.equal(beanOf(sku), null, `${sku} is not a 定期便 bean`);
   }
   assert.ok(allowedPaths().includes(`inventory/${PERU}`));
-  assert.deepEqual(beanOf(PERU), { sku: PERU, lot: null });
+  assert.equal(beanOf(PERU), null, "a released bag goes to the dark roast, not to a delivery");
 });
 
 test("store: 禅の深煎り（ペルー） second with 「季節のおすすめ」; Peru light roast sold out; COMING SOON with photo, price, no flavour notes", async () => {
@@ -294,4 +299,36 @@ test("one store state everywhere: store page, admin page / Factory, SEO and the 
   // The concierge asks the payment server on every chat (no catalogue frozen at deploy).
   const concierge = fs.readFileSync(path.join(__dirname, "..", "api", "coffee-concierge.js"), "utf8");
   assert.match(concierge, /system: systemPrompt\(await storeInventory\(\)\),/);
+});
+
+test("review fixes: empty source closes the move; featured coffees can't be moved; inventory off and 確認中 agree everywhere; fresh request ids", async () => {
+  // The light roast sold out before the move: the dark roast gets an empty record (staff can register bags), move closed.
+  const empty = fakeFirestore({ [`inventory/${PERU}`]: { ready: 0, held: 0, sold: 15 } });
+  const [r] = await transfers.applyApprovedProductTransfers(empty);
+  assert.deepEqual([r.applied, r.quantity, r.complete], [true, 0, true]);
+  assert.deepEqual(stock(empty, ZEN_PERU), { ready: 0, held: 0, sold: 0 });
+  assert.equal((await transfers.applyApprovedProductTransfers(empty))[0].reason, "ALREADY_DONE", "never retried forever");
+  assert.equal((await sale.registerRoastedStock(empty, { sku: ZEN_PERU, quantity: 3, requestId: "req-zen-roast-after", actor: ACTOR })).applied, true);
+  // The coffee in the featured slot (featuredAs, in the catalogue as sold) can never be a source or target.
+  const [entry] = transfers.APPROVED_PRODUCT_TRANSFERS;
+  assert.throws(() => transfers.validEntry({ ...entry, from: "enma-quequesques" }), /TRANSFER_NOT_ALLOWED/);
+  // Inventory off on the payment server: store, Factory/admin and the concierge say the same.
+  const { stockStatusOf, STOREFRONT_STATE } = await import(path.join(__dirname, "..", "src", "lib", "saleState.js"));
+  const { PRODUCT_DATA } = await storefront();
+  const flags = await sale.storefrontFlags();
+  for (const p of PRODUCT_DATA.enma.filter((x) => !x.hidden)) {
+    assert.equal(sale.storefrontState({ sku: p.id, flags, sale: null, available: 0, inventoryEnabled: false }), STOREFRONT_STATE[stockStatusOf(p, { mode: "disabled" })], p.id);
+  }
+  // SEO: 在庫確認中 (and before the first answer) is never "in stock".
+  const { buildProductJsonLd } = await import(path.join(__dirname, "..", "src", "lib", "seo.js"));
+  const zenOffer = (ld) => ld.itemListElement.map((e) => e.item).find((i) => i.name === "閻魔　禅の深煎り（ペルー）").offers.availability;
+  assert.equal(zenOffer(buildProductJsonLd()), "https://schema.org/OutOfStock", "before the first answer");
+  assert.equal(zenOffer(buildProductJsonLd(() => "checking")), "https://schema.org/OutOfStock");
+  assert.equal(zenOffer(buildProductJsonLd(() => "available")), "https://schema.org/InStock");
+  // The concierge reads the answer with the store's own classifyAvailability (same fail-open rule).
+  const concierge = fs.readFileSync(path.join(__dirname, "..", "api", "coffee-concierge.js"), "utf8");
+  assert.match(concierge, /const result = classifyAvailability\(status, body, ids, \{ failOpen: process\.env\.VERCEL_ENV === "production" \}\);/);
+  // The admin page drops every saved request id after a success.
+  const panel = fs.readFileSync(path.join(__dirname, "..", "src", "components", "ProductSalesPanel.jsx"), "utf8");
+  assert.match(panel, /if \(r\.status === 200\) \{\n(\s+\/\/[^\n]*\n)*\s+ids\.current = \{\};/);
 });

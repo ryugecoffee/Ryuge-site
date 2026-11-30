@@ -292,8 +292,8 @@ test("resume from preparing gives the bags back so other beans can be chosen", a
   assert.deepEqual([r.status, r.released], ["planned", true]);
   assert.deepEqual(stockOf(db, "enma-jimma"), { ready: 5, held: 0, sold: 0 });
   assert.equal((await f.resumeShipment(db, { shipmentId: "sub_resume1_first", requestId: rid(), actor: ACTOR }, { now })).applied, false);
-  await f.prepareShipment(db, { shipmentId: "sub_resume1_first", skus: ["enma-andes-blue", "enma-kindiio"], requestId: rid(), actor: ACTOR }, { now });
-  assert.deepEqual(stockOf(db, "enma-andes-blue"), { ready: 5, held: 1, sold: 0 });
+  await f.prepareShipment(db, { shipmentId: "sub_resume1_first", skus: ["enma-quequesques", "enma-kindiio"], requestId: rid(), actor: ACTOR }, { now });
+  assert.deepEqual(stockOf(db, "enma-quequesques"), { ready: 5, held: 1, sold: 0 });
 });
 
 test("work list: due deliveries, late ones, blockers, the preference and last beans, stock forecast; no personal details", async () => {

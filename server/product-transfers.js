@@ -14,7 +14,7 @@
 //  - No free bag yet: nothing is written, it is tried again at the next start.
 //  - One audit record inventoryTransfers/approved-{id} (the same collection and fields Factory's inventory.status reads);
 //    a restart or a second instance changes nothing.
-const { BASE_CATALOG } = require("./catalog");
+const { CATALOG } = require("./catalog");
 const { LOG_COLLECTION } = require("./featured-stock");
 
 class ProductTransferError extends Error {}
@@ -37,7 +37,9 @@ const stockOf = (snap) => {
   return { ready: ready ?? null, held: held ?? null, sold: sold ?? null };
 };
 
-function validEntry(entry, base = BASE_CATALOG) {
+// Checked against the catalogue as sold (CATALOG), so a product in the featured slot (featuredAs) or the slot itself is
+// refused too.
+function validEntry(entry, base = CATALOG) {
   const has = (sku) => Object.prototype.hasOwnProperty.call(base, sku);
   if (!entry || !/^[a-z0-9-]{8,80}$/.test(String(entry.id || ""))) fail("INVALID_TRANSFER");
   if (!has(entry.from) || !has(entry.to) || entry.from === entry.to) fail("INVALID_TRANSFER");
@@ -45,7 +47,7 @@ function validEntry(entry, base = BASE_CATALOG) {
   const to = base[entry.to];
   if (to.stockFrom !== entry.from) fail("TRANSFER_NOT_ALLOWED");
   for (const p of [from, to]) {
-    if (p.managedStock !== true || p.kind !== "beans" || p.contentG !== 100 || p.lot || p.featured || p.featuredFrom) fail("TRANSFER_NOT_ALLOWED");
+    if (p.managedStock !== true || p.kind !== "beans" || p.contentG !== 100 || p.lot || p.featured || p.featuredFrom || p.featuredAs) fail("TRANSFER_NOT_ALLOWED");
   }
   if (!Number.isSafeInteger(entry.maxQuantity) || entry.maxQuantity < 1 || entry.maxQuantity > 1000) fail("INVALID_QUANTITY");
   if (String(entry.approval || "").trim().length < 4) fail("APPROVAL_REQUIRED");
@@ -56,7 +58,7 @@ function validEntry(entry, base = BASE_CATALOG) {
 // held any more (a held bag ends sold or released; once none is held, what is free now is all there will be).
 const completeAfter = (moved, max, fromAfter) => moved >= max || fromAfter.held === 0;
 
-async function applyApprovedProductTransfer(db, raw, { base = BASE_CATALOG, now = Date.now() } = {}) {
+async function applyApprovedProductTransfer(db, raw, { base = CATALOG, now = Date.now() } = {}) {
   const entry = validEntry(raw, base);
   const logRef = db.collection(LOG_COLLECTION).doc(`approved-${entry.id}`);
   const fromRef = db.collection("inventory").doc(entry.from);
@@ -79,7 +81,15 @@ async function applyApprovedProductTransfer(db, raw, { base = BASE_CATALOG, now 
       }
       if (!counted(current.from)) fail("UNKNOWN_OR_INVALID_SOURCE");
       const quantity = Math.min(entry.maxQuantity, current.from.ready - current.from.held);
-      if (quantity < 1) return { id: entry.id, applied: false, reason: "NO_FREE_STOCK" };
+      if (quantity < 1 && current.from.held > 0) return { id: entry.id, applied: false, reason: "NO_FREE_STOCK" };
+      if (quantity < 1) {
+        // The source has no bag at all (sold out before the move): nothing will ever come. The target gets an empty record
+        // (shown 売り切れ; staff can then register roasted bags for it) and the move is closed, never retried forever.
+        tx.create(toRef, { ready: 0, held: 0, sold: 0, createdAt: at, createdBy: `product-transfer:approved-${entry.id}` });
+        tx.create(logRef, { ...record, status: "applied", quantity: 0, shortBy: entry.maxQuantity, heldAtSource: 0, complete: true, completedAt: at,
+          after: { from: current.from, to: { ready: 0, held: 0, sold: 0 } }, moves: [] });
+        return { id: entry.id, applied: true, quantity: 0, shortBy: entry.maxQuantity, complete: true };
+      }
       const after = { from: { ...current.from, ready: current.from.ready - quantity }, to: { ready: quantity, held: 0, sold: 0 } };
       const complete = completeAfter(quantity, entry.maxQuantity, after.from);
       tx.update(fromRef, { ready: after.from.ready });

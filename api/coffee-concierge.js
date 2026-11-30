@@ -5,24 +5,29 @@
 
 import { PRODUCT_DATA, SUBSCRIPTIONS_PAUSED, loc } from "../src/productData.js";
 import { INVENTORY_MANAGED_SKUS, stockStatusOf } from "../src/lib/saleState.js";
+import { classifyAvailability } from "../src/lib/paymentEnv.js";
 
 // The same answer the store page reads (stock and the sale status staff set, server/sale-status.js), so the concierge
 // never offers what the store does not sell. Production talks to the production payment server, every other deploy to
 // the sandbox (as src/lib/paymentEnv.js).
 const PAYMENT_API_BASE = process.env.VERCEL_ENV === "production" ? "https://ryuge-site.onrender.com" : "https://ryuge-inventory-sandbox.onrender.com";
 
+// The answer is read exactly as the store page reads it (classifyAvailability, the same fail-open rule in production),
+// so the concierge and the store show the same state even when the payment server is down.
 async function storeInventory() {
+  const ids = [...INVENTORY_MANAGED_SKUS];
+  let status = 0;
+  let body = null;
   try {
-    const ids = [...INVENTORY_MANAGED_SKUS].join(",");
-    const res = await fetch(`${PAYMENT_API_BASE}/inventory/availability?ids=${encodeURIComponent(ids)}`, { cache: "no-store", signal: AbortSignal.timeout(3000) });
-    const body = res.ok ? await res.json() : null;
-    if (body?.enabled === false) return { mode: "disabled" };
-    if (body?.enabled === true && body.quantities) return { mode: "enabled", quantities: body.quantities, saleStatuses: body.saleStatuses || null };
+    const res = await fetch(`${PAYMENT_API_BASE}/inventory/availability?ids=${encodeURIComponent(ids.join(","))}`, { cache: "no-store", signal: AbortSignal.timeout(3000) });
+    status = res.status;
+    body = await res.json().catch(() => null);
   } catch {
-    // below
+    status = 0;
   }
-  // No answer: nothing counted is offered as buyable (the store shows 在庫確認中 too).
-  return { mode: "unknown" };
+  const result = classifyAvailability(status, body, ids, { failOpen: process.env.VERCEL_ENV === "production" });
+  const saleStatuses = result.kind === "enabled" && body?.saleStatuses && typeof body.saleStatuses === "object" ? body.saleStatuses : null;
+  return { mode: result.kind, quantities: result.kind === "enabled" ? result.quantities : null, saleStatuses };
 }
 
 // The store's state, in the words the concierge is told (src/lib/saleState.js).
