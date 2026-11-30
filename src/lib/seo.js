@@ -3,8 +3,9 @@
 // - 商品ページの JSON-LD 構造化データ注入(Google は JS 実行後の JSON-LD を認識する)
 
 import { PRODUCT_DATA } from "../productData";
+import { CANONICAL_ORIGIN, canonicalUrl } from "./canonical.js";
 
-const SITE_URL = "https://ryuge.biz";
+const SITE_URL = CANONICAL_ORIGIN;
 
 const PAGE_META = {
   "/": {
@@ -33,7 +34,17 @@ const PAGE_META = {
   "/checkout/complete": { title: "ご注文完了 | Ryuge Coffee" },
 };
 
+// Every page, on either host (ryuge.biz or coffee.ryuge.biz), names its ryuge.biz address as canonical (src/lib/canonical.js).
+function setCanonical(pathname) {
+  const href = canonicalUrl(pathname);
+  const link = document.querySelector('link[rel="canonical"]');
+  if (link) link.setAttribute("href", href);
+  const ogUrl = document.querySelector('meta[property="og:url"]');
+  if (ogUrl) ogUrl.setAttribute("content", href);
+}
+
 export function updatePageMeta(pathname) {
+  setCanonical(pathname);
   const meta = PAGE_META[pathname];
   if (!meta) return;
   document.title = meta.title;

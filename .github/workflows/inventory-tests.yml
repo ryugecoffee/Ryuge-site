@@ -104,6 +104,15 @@ on:
       - 'server/featured*'
       - 'api/coffee-concierge.js'
       - 'docs/featured-coffee.md'
+      # ryuge.biz and coffee.ryuge.biz: one shop, canonical on ryuge.biz (2026-11-30)
+      - 'src/lib/canonical.js'
+      - 'src/lib/seo.js'
+      - 'server/domains.test.js'
+      - 'index.html'
+      - 'vercel.json'
+      - 'public/robots.txt'
+      - 'public/sitemap.xml'
+      - 'docs/domains.md'
       - '.github/workflows/inventory-tests.yml'
 permissions:
   contents: read
@@ -182,3 +191,6 @@ jobs:
       # 「今、飲んでほしい珈琲」 featured slot (2026-11-22): its own step, so the lists above stay as they are.
       - name: Unit tests (featured coffee slot)
         run: node --test server/featured-coffee.test.js
+      # ryuge.biz and coffee.ryuge.biz (2026-11-30): its own step, so the lists above stay as they are.
+      - name: Unit tests (shop domains)
+        run: node --test server/domains.test.js
