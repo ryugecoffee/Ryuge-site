@@ -114,6 +114,12 @@ on:
       - 'public/sitemap.xml'
       - 'docs/domains.md'
       - '.github/workflows/inventory-tests.yml'
+      # The store page: / and /products, the former top page's photographs (2026-11-30)
+      - 'src/components/StoreStory.jsx'
+      - 'src/lib/siteLinks.js'
+      - 'src/lib/storeAccess.js'
+      - 'src/pages/AccessSection.jsx'
+      - 'server/store-page.test.js'
 permissions:
   contents: read
 jobs:
@@ -170,6 +176,7 @@ jobs:
           src/lib/coffeeSubscriptionAccount.js src/lib/coffeeSubscriptionTerms.js src/pages/SubscriptionApplyPage.jsx src/pages/SubscriptionManagePage.jsx
           src/lib/subscriptionShippingAdmin.js src/pages/SubscriptionShippingAdminPage.jsx src/lib/cartExpiry.js src/components/CartExpiryNotice.jsx
           server/featured.js server/featured-stock.js src/productData.js api/coffee-concierge.js
+          src/components/StoreStory.jsx src/lib/siteLinks.js src/lib/storeAccess.js src/pages/AccessSection.jsx src/App.jsx
           server/*.test.js
       - name: Build site preview
         run: npm run build
@@ -194,3 +201,6 @@ jobs:
       # ryuge.biz and coffee.ryuge.biz (2026-11-30): its own step, so the lists above stay as they are.
       - name: Unit tests (shop domains)
         run: node --test server/domains.test.js
+      # The store page (2026-11-30): its own step, so the lists above stay as they are.
+      - name: Unit tests (store page)
+        run: node --test server/store-page.test.js

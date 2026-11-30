@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { PAYMENT_API_BASE } from "./lib/paymentEnv";
 import { Routes, Route, useLocation } from "react-router-dom";
-import HomePage from "./pages/HomePage";
 import SiteLayout from "./components/SiteLayout";
 import CartExpiryNotice from "./components/CartExpiryNotice";
 import LegalNotice from "./pages/LegalNotice";
@@ -93,7 +92,7 @@ export default function App() {
   useEffect(() => {
     pageview(location.pathname + location.search);
     updatePageMeta(location.pathname);
-    if (location.pathname === "/products") injectProductJsonLd();
+    if (location.pathname === "/" || location.pathname === "/products") injectProductJsonLd();
   }, [location]);
 
   // サイト訪問時 + チェックアウト突入時にバックエンドを起こしておく
@@ -101,7 +100,7 @@ export default function App() {
     warmupBackend();
   }, []);
   useEffect(() => {
-    if (location.pathname.startsWith("/checkout") || location.pathname === "/products") {
+    if (location.pathname.startsWith("/checkout") || location.pathname === "/" || location.pathname === "/products") {
       warmupBackend();
     }
   }, [location.pathname]);
@@ -117,9 +116,10 @@ export default function App() {
         <CartExpiryNotice lang={lang} />
 
         <Routes>
-          <Route path="/" element={<HomePage lang={lang} setLang={setLang} />} />
-
           <Route element={<SiteLayout lang={lang} setLang={setLang} />}>
+            {/* The top page is the store: / and /products show the same page (/products stays for links, QR codes
+                (/qr, /visit) and #enma / #oriori anchors). */}
+            <Route path="/" element={<ProductsPage lang={lang} />} />
             <Route path="/products" element={<ProductsPage lang={lang} />} />
             <Route path="/privacy" element={<PrivacyPolicy lang={lang} />} />
             <Route path="/terms" element={<Terms lang={lang} />} />
