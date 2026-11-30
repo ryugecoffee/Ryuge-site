@@ -57,11 +57,15 @@ const PAGE_TEXT = {
 // Do not infer "sold out" for untracked products from a missing API quantity.
 // Must equal the products with managedStock: true in server/catalog.js (a server test checks it). The featured slot's
 // SKU (「今、飲んでほしい珈琲」, server/featured-coffee.json) is added from the setting, so changing the coffee needs no edit here.
-const INVENTORY_MANAGED_SKUS = new Set([FEATURED_COFFEE.sku, "enma-karamo", "enma-kindiio", "enma-coffee-bag", "enma-zen-dark-roast", "enma-amarelo-bourbon", "enma-jimma", "enma-quequesques", "enma-andes-blue", "mokkan-oku-yame-hojicha", "mokkan-oku-yame-genmaicha"]);
+const INVENTORY_MANAGED_SKUS = new Set([FEATURED_COFFEE.sku, "enma-karamo", "enma-kindiio", "enma-coffee-bag", "enma-zen-dark-roast", "enma-amarelo-bourbon", "enma-jimma", "enma-quequesques", "enma-andes-blue", "enma-zen-andes-blue", "enma-panama-talamancas-geisha", "enma-kenya-kirinyaga-markia", "mokkan-oku-yame-hojicha", "mokkan-oku-yame-genmaicha"]);
 // Sold only while the payment server has inventory on (a sales cap must hold): requiresInventory in server/catalog.js.
-const REQUIRES_INVENTORY_SKUS = new Set([FEATURED_COFFEE.sku, "enma-zen-dark-roast", "enma-amarelo-bourbon", "enma-jimma", "enma-quequesques", "enma-andes-blue", "mokkan-oku-yame-hojicha", "mokkan-oku-yame-genmaicha"]);
+const REQUIRES_INVENTORY_SKUS = new Set([FEATURED_COFFEE.sku, "enma-zen-dark-roast", "enma-amarelo-bourbon", "enma-jimma", "enma-quequesques", "enma-andes-blue", "enma-zen-andes-blue", "enma-panama-talamancas-geisha", "enma-kenya-kirinyaga-markia", "mokkan-oku-yame-hojicha", "mokkan-oku-yame-genmaicha"]);
 // Promotional beans: at most 2 bags per customer (the payment server enforces it across orders).
 const PROMO_MAX_BAGS = 2;
+
+// Products under sale control (server/sale-status.js) say COMING SOON as the shop names the status (CEO 2026-11-30);
+// other products keep their wording.
+const comingSoonText = (item, lang) => (item?.saleControl ? "COMING SOON" : COMING_SOON_TEXT[lang]);
 
 const STOCK_CHECK_TEXT = {
   ja: "在庫確認中",
@@ -103,6 +107,9 @@ export default function ProductsPage({ lang }) {
   // "checking" until the first answer; "disabled" = no inventory gating (legacy behaviour);
   // "enabled" = server-reported counts; "unknown" = fail closed for managed items.
   const [inventoryMode, setInventoryMode] = useState("checking");
+  // 販売中 / 売り切れ / COMING SOON of the products under sale control (saleControl), as staff set it on the payment
+  // server (server/sale-status.js). Until it answers, productData's own default is shown.
+  const [saleStatuses, setSaleStatuses] = useState(null);
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
@@ -125,6 +132,7 @@ export default function ProductsPage({ lang }) {
       // Never sell past zero: anything but a complete, enabled answer keeps managed items closed.
       setInventoryMode(result.kind);
       setInventoryAvailability(result.kind === "enabled" ? result.quantities : null);
+      setSaleStatuses(result.kind === "enabled" && body?.saleStatuses && typeof body.saleStatuses === "object" ? body.saleStatuses : null);
     };
     refreshInventory();
     const onFocus = () => refreshInventory();
@@ -139,6 +147,14 @@ export default function ProductsPage({ lang }) {
   }, []);
 
   const stockStatus = (item) => {
+    // A product under sale control follows the status set by staff once the server has answered; on sale, the stock decides.
+    if (item.saleControl && inventoryMode === "enabled" && inventoryAvailability) {
+      const sale = saleStatuses?.[item.id];
+      if (sale === "coming_soon") return "comingSoon";
+      if (sale === "sold_out") return "soldOut";
+      if (sale !== "on_sale") return "checking";
+      return inventoryAvailability[item.id] === 0 ? "soldOut" : "available";
+    }
     if (item.comingSoon) return "comingSoon";
     if (item.isSoldOut) return "soldOut";
     if (!INVENTORY_MANAGED_SKUS.has(item.id)) return "unmanaged";
@@ -293,7 +309,7 @@ export default function ProductsPage({ lang }) {
                     <span className="enma-promotion-ribbon">{item.promotion.label?.[lang] || item.promotion.label?.ja}</span>
                   )}
                   {stockStatus(item) === "comingSoon" && (
-                    <span className="enma-coming-soon-badge">{COMING_SOON_TEXT[lang]}</span>
+                    <span className="enma-coming-soon-badge">{comingSoonText(item, lang)}</span>
                   )}
                   {stockStatus(item) === "soldOut" && !item.isSoldOut && (
                     <span className="enma-coming-soon-badge">{SOLD_OUT_TEXT[lang]}</span>
@@ -323,7 +339,7 @@ export default function ProductsPage({ lang }) {
                     <span className="enma-current-price">{item.price} <small>/ {loc(item.weight, lang)}</small></span>
                   </div>
                   <p className="enma-card-origin">{loc(item.process, lang)}</p>
-                  {item.roast?.[lang] && <p className="enma-card-roast">{item.roast[lang]}</p>}
+                  {item.roast?.[lang] && <p className="enma-card-roast">{item.roast[lang]}{loc(item.roastPlanned, lang)}</p>}
                   {item.flavorNotes?.[lang] && <p className="enma-card-flavors">{item.flavorNotes[lang].join(" · ")}</p>}
                 </div>
               </article>
@@ -552,7 +568,7 @@ export default function ProductsPage({ lang }) {
                         <p className="product-detail-meta">
                           {activeItem.weight && <span>{loc(activeItem.weight, lang)}</span>}
                           {activeItem.price && <span className="product-detail-price">{activeItem.price}</span>}
-                          {activeItem.roast && <span className="product-detail-roast">{loc(activeItem.roast, lang)}</span>}
+                          {activeItem.roast && <span className="product-detail-roast">{loc(activeItem.roast, lang)}{loc(activeItem.roastPlanned, lang)}</span>}
                         </p>
                         {loc(activeItem.summary, lang) && <p className="product-detail-lead">{loc(activeItem.summary, lang)}</p>}
                         {activeItem.flavorNotes?.[lang]?.length > 0 && (
@@ -560,7 +576,9 @@ export default function ProductsPage({ lang }) {
                             {activeItem.flavorNotes[lang].map((note) => <li key={note}>{note}</li>)}
                           </ul>
                         )}
-                        {activeItem.notice && <p className="product-detail-notice">{loc(activeItem.notice, lang)}</p>}
+                        {stockStatus(activeItem) === "comingSoon" && activeItem.comingSoonNotice
+                          ? <p className="product-detail-notice">{loc(activeItem.comingSoonNotice, lang)}</p>
+                          : activeItem.notice && <p className="product-detail-notice">{loc(activeItem.notice, lang)}</p>}
                       </header>
 
                       {(activeItem.category === "bag" || activeItem.category === "tea-bag") && (
@@ -627,7 +645,7 @@ export default function ProductsPage({ lang }) {
                       )}
                       {stockStatus(activeItem) === "comingSoon" ? (
                         <button className="modal-cta-link is-disabled" disabled>
-                          {COMING_SOON_TEXT[lang]}
+                          {comingSoonText(activeItem, lang)}
                         </button>
                       ) : stockStatus(activeItem) === "soldOut" ? (
                         <button className="modal-cta-link is-disabled" disabled>

@@ -294,8 +294,54 @@ const MADE_TO_ORDER = {
   es: "Granos verdes en stock. Se tuestan y envasan tras tu pedido; intentamos enviarlo al día siguiente y, por norma, lo enviamos en 3 días hábiles. Te avisamos por correo al enviarlo.",
 };
 
+// Shown on a COMING SOON coffee (server/sale-status.js): no launch date (not decided), no cart button.
+const COMING_SOON_NOTICE = {
+  ja: "生豆は入荷済みです。焙煎後に販売を開始します。",
+  en: "The green beans have arrived. Sales will open once they are roasted.",
+  es: "El café verde ya ha llegado. La venta se abrirá cuando esté tostado.",
+};
+// Added to the roast of a coffee not roasted yet: 浅煎り（予定）.
+const ROAST_PLANNED = { ja: "（予定）", en: " (planned)", es: " (previsto)" };
+// The label of a seasonal recommendation (its own label, apart from the featured slot's label in server/featured-coffee.json).
+const SEASONAL_LABEL = { ja: "季節のおすすめ", en: "Seasonal Pick", es: "Recomendación de temporada" };
+
 export const PRODUCT_DATA = {
   enma: [
+    {
+      // CEO 2026-11-30: 閻魔 禅の深煎り, now the Peru Andes Blue roasted dark (100 g, ¥1,000, with SEASONAL_LABEL). Its own SKU:
+      // never the earlier Brazil 禅の深煎り below (enma-zen-dark-roast, the Brazil lot). Its 15 bags were moved from the light
+      // roast (server/product-transfers.js); the origin facts are the Andes Blue's own (the same green beans).
+      id: "enma-zen-andes-blue",
+      image: "/images/enma-brazil.jpg", // 以前の禅の深煎りの写真を再利用（実商品写真に要差替え）
+      category: "beans",
+      size: "100g",
+      weight: "100g",
+      weightG: 120, // 焙煎豆100g + 袋・梱包の概算値
+      title: { ja: "閻魔　禅の深煎り（ペルー）", en: "ENMA Zen Dark Roast (Peru)", es: "ENMA Tueste oscuro Zen (Perú)" },
+      summary: {
+        ja: "ペルー アンデスブルーを深煎りに。浅煎りと同じ生豆を、深煎りらしいコクと苦みを目指して焙煎します。",
+        en: "Our Peru Andes Blue, roasted dark: the same green beans as the light roast, roasted toward body and bitterness.",
+        es: "Nuestro Perú Andes Blue, con tueste oscuro: el mismo café verde que el tueste claro, tostado buscando cuerpo y amargor.",
+      },
+      origin: { ja: "ペルー カハマルカ県 クテルボ ラ・カピージャ", en: "La Capilla, Cutervo, Cajamarca, Peru", es: "La Capilla, Cutervo, Cajamarca, Perú" },
+      producer: { ja: "ラ・カピージャの小規模生産者", en: "Smallholder farmers in La Capilla", es: "Pequeños productores de La Capilla" },
+      process: { ja: "ウォッシュド", en: "Washed", es: "Lavado" },
+      variety: { ja: "カトゥーラ、ティピカ、カティモール、パチェ ほか", en: "Caturra, Typica, Catimor, Pache and others", es: "Caturra, Typica, Catimor, Pache y otras" },
+      altitude: { ja: "1,500〜2,000m", en: "1,500–2,000 m", es: "1.500–2.000 m" },
+      grade: { ja: "G1", en: "G1", es: "G1" },
+      arrival: { ja: "2025年11月", en: "November 2025", es: "noviembre de 2025" },
+      drying: { ja: "パティオで天日乾燥", en: "Patio sun-dried", es: "Secado al sol en patio" },
+      price: "¥1,000",
+      priceNumber: 1000,
+      roast: { ja: "深煎り", en: "Dark Roast", es: "Tueste oscuro" },
+      // No flavour notes: the dark roast has not been cupped yet (the light roast's notes are not carried over).
+      promotion: { active: true, label: SEASONAL_LABEL },
+      saleControl: true, // 販売中 / 売り切れ / COMING SOON switched by staff (server/sale-status.js); on sale by default
+      comingSoon: false,
+      requiresInventory: true, // = server/catalog.js requiresInventory: "近日公開" until inventory is on
+      notice: MADE_TO_ORDER,
+      isSoldOut: false,
+    },
     {
       // Promotional product (CEO 2026-11-17): the Brazil Amarelo Bourbon roasted dark. A separate SKU from the regular
       // Amarelo Bourbon below; both are roasted from the same green beans and share one lot (server/catalog.js lot).
@@ -434,10 +480,11 @@ export const PRODUCT_DATA = {
       priceNumber: 1500,
       roast: { ja: "浅煎り", en: "Light Roast", es: "Tueste claro" },
       flavorNotes: { ja: ["シトラス","ナッツ","キャラメル"], en: ["Citrus","Nuts","Caramel"], es: ["Cítricos","Frutos secos","Caramelo"] },
-      comingSoon: false, // on sale with inventory on (sales cap per product)
+      comingSoon: false,
       requiresInventory: true, // = server/catalog.js requiresInventory: "近日公開" until inventory is on
       notice: MADE_TO_ORDER,
-      isSoldOut: false,
+      // CEO 2026-11-30: sold out; its 15 bags moved to 閻魔 禅の深煎り（ペルー） (server/product-transfers.js). Still listed.
+      isSoldOut: true,
     },
     {
       id: "enma-karamo",
@@ -481,6 +528,65 @@ export const PRODUCT_DATA = {
       price: "¥2,050",
       priceNumber: 2050,
       comingSoon: false,
+      isSoldOut: false,
+    },
+    {
+      // COMING SOON (CEO 2026-11-30): green beans bought (2 kg), not roasted yet. Only confirmed facts: origin, farm,
+      // variety, process and grade. No flavour notes until it is roasted and cupped. Photo: an existing Enma photo.
+      id: "enma-panama-talamancas-geisha",
+      image: "/images/enma.jpg", // 既存の閻魔写真を再利用（実商品写真に要差替え）
+      category: "beans",
+      size: "100g",
+      weight: "100g",
+      weightG: 120, // 焙煎豆100g + 袋・梱包の概算値
+      title: { ja: "閻魔　パナマ タラマンカス農園 ゲイシャ", en: "ENMA Panama Talamancas Geisha", es: "ENMA Panamá Talamancas Geisha" },
+      summary: {
+        ja: "パナマ タラマンカス農園のゲイシャ種。ウォッシュドで精製された、SHB規格の豆です。",
+        en: "Geisha from the Talamancas farm in Panama: washed, SHB grade.",
+        es: "Geisha de la finca Talamancas, en Panamá: lavado, grado SHB.",
+      },
+      origin: { ja: "パナマ", en: "Panama", es: "Panamá" },
+      producer: { ja: "タラマンカス農園", en: "Talamancas farm", es: "Finca Talamancas" },
+      process: { ja: "ウォッシュド", en: "Washed", es: "Lavado" },
+      variety: { ja: "ゲイシャ", en: "Geisha", es: "Geisha" },
+      grade: { ja: "SHB", en: "SHB", es: "SHB" },
+      price: "¥3,500",
+      priceNumber: 3500,
+      roast: { ja: "浅煎り", en: "Light Roast", es: "Tueste claro" },
+      roastPlanned: ROAST_PLANNED, // not roasted yet: shown as 浅煎り（予定）
+      saleControl: true, // COMING SOON until staff register the roasted bags and switch it on sale (server/sale-status.js)
+      comingSoon: true, // the default status (= server/catalog.js saleControl.defaultStatus)
+      requiresInventory: true,
+      comingSoonNotice: COMING_SOON_NOTICE,
+      notice: MADE_TO_ORDER,
+      isSoldOut: false,
+    },
+    {
+      // COMING SOON (CEO 2026-11-30): green beans bought (2 kg), not roasted yet. Only confirmed facts (see above).
+      id: "enma-kenya-kirinyaga-markia",
+      image: "/images/enma-kenya.jpg", // 既存の閻魔写真を再利用（実商品写真に要差替え）
+      category: "beans",
+      size: "100g",
+      weight: "100g",
+      weightG: 120, // 焙煎豆100g + 袋・梱包の概算値
+      title: { ja: "閻魔　ケニア キリニャガ マルキア", en: "ENMA Kenya Kirinyaga Markia", es: "ENMA Kenia Kirinyaga Markia" },
+      summary: {
+        ja: "ケニア キリニャガのマルキア。ウォッシュドで精製された、AA規格の豆です。",
+        en: "Markia from Kirinyaga, Kenya: washed, AA grade.",
+        es: "Markia de Kirinyaga, Kenia: lavado, grado AA.",
+      },
+      origin: { ja: "ケニア キリニャガ", en: "Kirinyaga, Kenya", es: "Kirinyaga, Kenia" },
+      process: { ja: "ウォッシュド", en: "Washed", es: "Lavado" },
+      grade: { ja: "AA", en: "AA", es: "AA" },
+      price: "¥1,800",
+      priceNumber: 1800,
+      roast: { ja: "浅煎り", en: "Light Roast", es: "Tueste claro" },
+      roastPlanned: ROAST_PLANNED, // not roasted yet: shown as 浅煎り（予定）
+      saleControl: true,
+      comingSoon: true,
+      requiresInventory: true,
+      comingSoonNotice: COMING_SOON_NOTICE,
+      notice: MADE_TO_ORDER,
       isSoldOut: false,
     },
     {

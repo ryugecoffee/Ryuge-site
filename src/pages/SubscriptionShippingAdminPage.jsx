@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import OrderShippingPanel from "../components/OrderShippingPanel";
+import ProductSalesPanel from "../components/ProductSalesPanel";
 import {
   MAIL_TEXT, SUBSCRIPTION_METHODS, BLOCKER_TEXT, HOLD_TEXT, METHOD_TEXT, STATUS_TEXT, addDays, beanName, dayLabel, errorText, jstInputToIso, jstToday, monthLabel, newRequestId, shipmentLabel,
   shippingApi, staffSession,
@@ -299,12 +300,15 @@ function EmailCancel({ onSignedOut }) {
 
 const FILTERS = { todo: "対応が必要", all: "すべて", shipped: "発送済み" };
 
-const TABS = { orders: "通常注文", subscriptions: "定期便" };
+const TABS = { orders: "通常注文", subscriptions: "定期便", products: "商品の販売状態" };
 
 export default function SubscriptionShippingAdminPage() {
   const [signedIn, setSignedIn] = useState(() => Boolean(staffSession.get()));
   // 通常注文 and 珈琲の定期便 on one page (the tab is kept in the address: ?tab=subscriptions).
-  const [tab, setTab] = useState(() => (new URLSearchParams(window.location.search).get("tab") === "subscriptions" ? "subscriptions" : "orders"));
+  const [tab, setTab] = useState(() => {
+    const asked = new URLSearchParams(window.location.search).get("tab");
+    return asked === "subscriptions" || asked === "products" ? asked : "orders";
+  });
   const chooseTab = (k) => {
     setTab(k);
     const url = new URL(window.location.href);
@@ -388,6 +392,7 @@ export default function SubscriptionShippingAdminPage() {
         <button className="subm-secondary" type="button" onClick={signOut}>ログアウト</button>
       </div>
       {tab === "orders" && <OrderShippingPanel onSignedOut={signedOut} />}
+      {tab === "products" && <ProductSalesPanel onSignedOut={signedOut} />}
       {tab === "subscriptions" && (<>
       <p className="subm-note">2種類の豆を選んで「発送準備」（在庫を1袋ずつ確保）→ 梱包 →「発送済みにする」（ここで在庫が減ります）。土日祝の発送日は翌営業日に移っています。</p>
       <form className="ship-toolbar" onSubmit={(e) => { e.preventDefault(); load(); }}>

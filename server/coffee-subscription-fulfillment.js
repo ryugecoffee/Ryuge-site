@@ -65,7 +65,9 @@ const contractRef = (id) => `SUB-${String(id).replace(/^sub_/, "").slice(-6).toU
 // its stock is the shop's ¥1,000 offer only; the regular product's own stock stays usable for deliveries.
 function beanOf(sku, catalog = CATALOG) {
   const p = Object.prototype.hasOwnProperty.call(catalog, sku) ? catalog[sku] : null;
-  return p && p.kind === "beans" && p.managedStock === true && p.contentG === 100 && p.featured !== true ? { sku, lot: p.lot || null } : null;
+  // subscriptionBean: false (server/catalog.js) keeps a product's bags for the shop (e.g. 禅の深煎り（ペルー）, COMING SOON beans).
+  return p && p.kind === "beans" && p.managedStock === true && p.contentG === 100 && p.featured !== true && p.subscriptionBean !== false
+    ? { sku, lot: p.lot || null } : null;
 }
 const beanSkus = (catalog = CATALOG) => Object.keys(catalog).filter((sku) => beanOf(sku, catalog));
 
@@ -463,6 +465,8 @@ function createRouter({ getDb, getStripe = () => null, notify = async () => {}, 
   require("./coffee-subscription-email-cancel").addRoutes(router, { getDb, getStripe, sendMail, env, clock, log });
   // Store orders on the same page, behind the same staff sign-in (server/order-fulfillment.js).
   require("./order-fulfillment").addRoutes(router, { getDb, sendMail, clock, log, onMailFailed });
+  // 商品の販売状態 (販売中・売り切れ・COMING SOON) and roasted stock, behind the same staff sign-in (server/sale-status.js).
+  require("./sale-status").addRoutes(router, { getDb, clock, log });
   return router;
 }
 

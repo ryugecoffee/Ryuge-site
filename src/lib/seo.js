@@ -80,7 +80,8 @@ function buildProductJsonLd() {
           "@type": "Offer",
           price: p.priceNumber,
           priceCurrency: "JPY",
-          availability: p.isSoldOut
+          // COMING SOON products cannot be bought yet: never announced as in stock.
+          availability: p.isSoldOut || p.comingSoon
             ? "https://schema.org/OutOfStock"
             : "https://schema.org/InStock",
           url: SITE_URL + "/",

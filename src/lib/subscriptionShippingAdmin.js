@@ -55,7 +55,14 @@ export const shippingApi = {
   orderResendMail: (body) => request("POST", "/orders/resend-mail", body),
   emailCancelPreview: (body) => request("POST", "/email-cancel/preview", body),
   emailCancel: (body) => request("POST", "/email-cancel", body),
+  // 商品の販売状態 (server/sale-status.js), behind the same staff sign-in.
+  products: () => request("GET", "/products"),
+  productStatus: (body) => request("POST", "/products/status", body),
+  productStockIn: (body) => request("POST", "/products/stock-in", body),
 };
+
+// 販売中 / 売り切れ / COMING SOON (server/sale-status.js STATUSES).
+export const SALE_STATUS_TEXT = { on_sale: "販売中", sold_out: "売り切れ", coming_soon: "COMING SOON" };
 
 // The time the customer's email arrived, entered as Japan time (<input type="datetime-local">), sent with its offset.
 export const jstInputToIso = (value) => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) ? `${value}:00+09:00` : "");
@@ -112,6 +119,10 @@ export const ERROR_TEXT = {
   INVALID_RECEIVED_AT: "メールの受信日時を入力してください（40日以内）。", PREVIEW_REQUIRED: "先に「内容を確認」を押してください。",
   CANCEL_CHANGED: "確認した後に条件が変わりました（請求の時刻を過ぎた等）。もう一度「内容を確認」を押してください。",
   REQUEST_TOO_OLD: "先月のご請求より前に届いたご依頼です。この画面では処理できません。CEOが個別に対応します。",
+  // 商品の販売状態 (server/sale-status.js).
+  ON_SALE_NEEDS_STOCK: "販売中にするには、先に焙煎済みの在庫（空き1袋以上）を登録してください。",
+  NOT_SALE_CONTROLLED: "この画面で販売状態を切り替えられない商品です。", INVALID_STATUS: "販売状態を選んでください。",
+  INVALID_QUANTITY: "袋数は1〜200の整数で入力してください。", INVALID_INVENTORY_STATE: "在庫の記録が正しくないため登録できません。CEOに確認してください。",
   REQUEST_IN_PROGRESS: "同じ解約を処理中です。少し待って画面を確認してください。", INVALID_REQUEST_ID: "画面を更新してからもう一度お試しください。",
 };
 export const errorText = (code) => ERROR_TEXT[code] || ERROR_TEXT.FAILED;

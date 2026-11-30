@@ -1,0 +1,203 @@
+"use strict";
+
+// 2026-11-30: 販売中 / 売り切れ / COMING SOON (server/sale-status.js), the Peru light roast → 禅の深煎り（ペルー） stock move
+// (server/product-transfers.js) and the two COMING SOON coffees (Panama Talamancas Geisha, Kenya Kirinyaga Markia).
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { CATALOG, BASE_CATALOG, priceItems, lotOf } = require("./catalog");
+const { quoteOrder } = require("./quote");
+const sale = require("./sale-status");
+const transfers = require("./product-transfers");
+const { allowedPaths } = require("./initial-stock");
+const { beanOf } = require("./coffee-subscription-fulfillment");
+const { reserve } = require("./inventory");
+
+const ZEN_PERU = "enma-zen-andes-blue";
+const PERU = "enma-andes-blue";
+const GEISHA = "enma-panama-talamancas-geisha";
+const KENYA = "enma-kenya-kirinyaga-markia";
+const BRAZIL_ZEN = "enma-zen-dark-roast";
+const ACTOR = "shop-staff:0123456789ab";
+const storefront = () => import(path.join(__dirname, "..", "src", "productData.js"));
+
+function fakeFirestore(initial = {}) {
+  const store = new Map(Object.entries(initial));
+  const snapshot = (key) => ({ exists: store.has(key), data: () => store.get(key) });
+  let failReads = false;
+  return {
+    store,
+    set failReads(v) { failReads = v; },
+    collection(name) {
+      return { doc(id) { return { key: `${name}/${id}`, get: async () => { if (failReads) throw new Error("UNAVAILABLE"); return snapshot(`${name}/${id}`); } }; } };
+    },
+    async runTransaction(callback) {
+      const writes = [];
+      const tx = {
+        get: async (ref) => snapshot(ref.key),
+        update(ref, patch) { writes.push(() => { if (!store.has(ref.key)) throw new Error("NOT_FOUND"); store.set(ref.key, { ...store.get(ref.key), ...patch }); }); },
+        create(ref, value) { writes.push(() => { if (store.has(ref.key)) throw new Error("ALREADY_EXISTS"); store.set(ref.key, value); }); },
+        set(ref, value) { writes.push(() => store.set(ref.key, value)); },
+      };
+      const result = await callback(tx);
+      writes.forEach((write) => write());
+      return result;
+    },
+  };
+}
+const stock = (db, sku) => { const s = db.store.get(`inventory/${sku}`); return s && { ready: s.ready, held: s.held, sold: s.sold }; };
+
+test("catalogue: 禅の深煎り（ペルー） ¥1,000 on sale, Peru light roast off sale, two COMING SOON coffees; the Brazil 禅の深煎り untouched", () => {
+  const z = CATALOG[ZEN_PERU];
+  assert.deepEqual([z.price, z.kind, z.contentG, z.flatMail, z.availableForSale, z.managedStock, z.requiresInventory, z.promo, z.lot, z.stockFrom],
+    [1000, "beans", 100, true, true, true, true, undefined, undefined, PERU]);
+  assert.equal(lotOf(ZEN_PERU), null, "never in the Brazil lot (or any lot)");
+  assert.deepEqual([CATALOG[PERU].price, CATALOG[PERU].availableForSale], [1500, false]);
+  assert.deepEqual([CATALOG[GEISHA].price, CATALOG[GEISHA].availableForSale, CATALOG[GEISHA].saleControl.defaultStatus], [3500, false, "coming_soon"]);
+  assert.deepEqual([CATALOG[KENYA].price, CATALOG[KENYA].availableForSale, CATALOG[KENYA].saleControl.defaultStatus], [1800, false, "coming_soon"]);
+  assert.deepEqual([CATALOG[BRAZIL_ZEN].price, CATALOG[BRAZIL_ZEN].availableForSale, CATALOG[BRAZIL_ZEN].promo, CATALOG[BRAZIL_ZEN].lot],
+    [1000, false, true, "brazil-amarelo-bourbon"], "the earlier Brazil 禅の深煎り keeps its own SKU, lot and limit");
+  assert.deepEqual(sale.controlledSkus().sort(), [KENYA, GEISHA, ZEN_PERU].sort());
+  assert.equal(sale.validateSaleControl(), true);
+  // The featured slot stays Guatemala.
+  assert.equal(require("./featured-coffee.json").product, "enma-quequesques");
+});
+
+test("checkout: COMING SOON and sold-out Peru light roast are refused before any amount; 禅の深煎り（ペルー） priced at ¥1,000", () => {
+  for (const id of [GEISHA, KENYA, PERU, BRAZIL_ZEN]) assert.throws(() => priceItems([{ id, quantity: 1 }]), /PRODUCT_NOT_AVAILABLE/, id);
+  const q = quoteOrder([{ id: ZEN_PERU, quantity: 2, price: 1 }], { prefecture: "東京都" });
+  assert.deepEqual([q.subtotal, q.shipping, q.total, q.shippingDetail.method], [2000, 250, 2250, "letterpack_light"]);
+  assert.equal(quoteOrder([{ id: ZEN_PERU, quantity: 3 }], { prefecture: "東京都" }).subtotal, 3000, "no 2-bag limit");
+  // The payment server checks the status on every quote and checkout, before the inventory branch.
+  const source = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
+  const route = source.slice(source.indexOf('app.post("/create-payment-intent"'), source.indexOf('app.post("/calc-shipping"'));
+  assert.ok(route.indexOf("if (await notSelling(quote.items)) return res.status(400).json({ error: \"PRODUCT_NOT_AVAILABLE\" });") > 0);
+  assert.ok(route.indexOf("notSelling(quote.items)") < route.indexOf("inventory.reserve("), "refused before any bag is held");
+  const quote = source.slice(source.indexOf('app.post("/quote"'), source.indexOf('app.post("/create-payment-intent"'));
+  assert.match(quote, /if \(await notSelling\(quote\.items\)\) return res\.status\(400\)/);
+});
+
+test("status: defaults, staff changes (once per request), on sale only with a free bag, fail closed", async () => {
+  const db = fakeFirestore();
+  assert.deepEqual(await sale.publicStatuses(db, [ZEN_PERU, GEISHA, KENYA, "enma-jimma"]), { [ZEN_PERU]: "on_sale", [GEISHA]: "coming_soon", [KENYA]: "coming_soon" });
+  let selling = await sale.sellingCatalog(db);
+  assert.deepEqual([selling[ZEN_PERU].availableForSale, selling[GEISHA].availableForSale, selling["enma-jimma"].availableForSale], [true, false, true]);
+  // Launch Geisha: refused without roasted bags; register 10 bags, then on sale.
+  await assert.rejects(sale.setStatus(db, { sku: GEISHA, status: "on_sale", requestId: "req-geisha-on-1", actor: ACTOR }), /ON_SALE_NEEDS_STOCK/);
+  assert.equal(db.store.has(`${sale.COLLECTION}/${GEISHA}`), false, "nothing written");
+  assert.deepEqual(await sale.registerRoastedStock(db, { sku: GEISHA, quantity: 10, requestId: "req-geisha-roast-1", actor: ACTOR }), { sku: GEISHA, applied: true, remaining: 10 });
+  assert.deepEqual(stock(db, GEISHA), { ready: 10, held: 0, sold: 0 });
+  assert.equal((await sale.registerRoastedStock(db, { sku: GEISHA, quantity: 10, requestId: "req-geisha-roast-1", actor: ACTOR })).applied, false, "a retry adds nothing");
+  assert.deepEqual(stock(db, GEISHA), { ready: 10, held: 0, sold: 0 });
+  await assert.rejects(sale.registerRoastedStock(db, { sku: GEISHA, quantity: 9, requestId: "req-geisha-roast-1", actor: ACTOR }), /REQUEST_ID_CONFLICT/);
+  assert.equal(db.store.get("inventoryAdjustments/req-geisha-roast-1").action, "stock_in", "audited where Factory reads stock-ins");
+  // Still COMING SOON until switched: not sold although bags exist.
+  assert.equal((await sale.sellingCatalog(db))[GEISHA].availableForSale, false);
+  assert.equal((await sale.setStatus(db, { sku: GEISHA, status: "on_sale", requestId: "req-geisha-on-2", actor: ACTOR })).applied, true);
+  selling = await sale.sellingCatalog(db);
+  assert.equal(selling[GEISHA].availableForSale, true);
+  assert.equal(quoteOrder([{ id: GEISHA, quantity: 1 }], { prefecture: "東京都" }, undefined, selling).subtotal, 3500);
+  assert.ok(await reserve(db, [{ id: GEISHA, quantity: 1 }]), "checkout can now hold a roasted bag");
+  // Staff mark it 売り切れ: refused at once, the bags stay.
+  await sale.setStatus(db, { sku: GEISHA, status: "sold_out", requestId: "req-geisha-out-1", actor: ACTOR });
+  assert.equal((await sale.sellingCatalog(db))[GEISHA].availableForSale, false);
+  assert.deepEqual(stock(db, GEISHA), { ready: 10, held: 1, sold: 0 });
+  assert.equal(db.store.get(`${sale.LOG_COLLECTION}/req-geisha-out-1`).before, "on_sale");
+  // Back to COMING SOON is allowed with no stock condition; only controlled products, known statuses, signed-in staff.
+  await sale.setStatus(db, { sku: KENYA, status: "coming_soon", requestId: "req-kenya-cs-1", actor: ACTOR });
+  await assert.rejects(sale.setStatus(db, { sku: "enma-jimma", status: "sold_out", requestId: "req-jimma-out-1", actor: ACTOR }), /NOT_SALE_CONTROLLED/);
+  await assert.rejects(sale.setStatus(db, { sku: KENYA, status: "preorder", requestId: "req-kenya-x-1", actor: ACTOR }), /INVALID_STATUS/);
+  await assert.rejects(sale.setStatus(db, { sku: KENYA, status: "on_sale", requestId: "req-kenya-x-2", actor: "anyone" }), /FORBIDDEN/);
+  await assert.rejects(sale.registerRoastedStock(db, { sku: ZEN_PERU, quantity: 201, requestId: "req-zen-roast-1", actor: ACTOR }), /INVALID_QUANTITY/);
+  // Status unreadable: no product under sale control is sold; others are unaffected.
+  db.failReads = true;
+  selling = await sale.sellingCatalog(db);
+  assert.deepEqual([selling[ZEN_PERU].availableForSale, selling[GEISHA].availableForSale, selling["enma-jimma"].availableForSale], [false, false, true]);
+});
+
+test("Peru light roast → 禅の深煎り（ペルー）: the approved 15 free bags move once, in one transaction, never counted twice", async () => {
+  const [entry] = transfers.APPROVED_PRODUCT_TRANSFERS;
+  assert.deepEqual([entry.from, entry.to, entry.maxQuantity], [PERU, ZEN_PERU, 15]);
+  const brazil = { "inventory/enma-zen-dark-roast": { ready: 6, held: 0, sold: 4 }, "inventoryLots/brazil-amarelo-bourbon": { ready: 18, held: 0, sold: 5 } };
+  const db = fakeFirestore({ [`inventory/${PERU}`]: { ready: 15, held: 0, sold: 9 }, ...brazil });
+  const [r] = await transfers.applyApprovedProductTransfers(db);
+  assert.deepEqual([r.applied, r.quantity, r.shortBy], [true, 15, 0]);
+  assert.deepEqual(stock(db, PERU), { ready: 0, held: 0, sold: 9 }, "light roast: 0 bags, its sales history kept");
+  assert.deepEqual(stock(db, ZEN_PERU), { ready: 15, held: 0, sold: 0 });
+  assert.deepEqual(db.store.get("inventory/enma-zen-dark-roast"), brazil["inventory/enma-zen-dark-roast"], "the Brazil 禅の深煎り is untouched");
+  assert.deepEqual(db.store.get("inventoryLots/brazil-amarelo-bourbon"), brazil["inventoryLots/brazil-amarelo-bourbon"], "the Brazil lot is untouched");
+  const log = db.store.get("inventoryTransfers/approved-2026-11-30-andes-blue-to-zen");
+  assert.deepEqual([log.kind, log.status, log.from, log.to, log.quantity], ["approved", "applied", PERU, ZEN_PERU, 15], "the record Factory reads");
+  // A restart (or a second instance) changes nothing.
+  assert.equal((await transfers.applyApprovedProductTransfers(db))[0].reason, "ALREADY_DONE");
+  assert.deepEqual([stock(db, PERU).ready, stock(db, ZEN_PERU).ready], [0, 15]);
+  // Bags held by a checkout in progress stay; the shortfall is recorded, never guessed.
+  const busy = fakeFirestore({ [`inventory/${PERU}`]: { ready: 15, held: 2, sold: 9 } });
+  const [b] = await transfers.applyApprovedProductTransfers(busy);
+  assert.deepEqual([b.quantity, b.shortBy, stock(busy, PERU).ready, stock(busy, ZEN_PERU).ready], [13, 2, 2, 13]);
+  // The target already has a record: nothing moves. No free bag: nothing written, tried at the next start.
+  const exists = fakeFirestore({ [`inventory/${PERU}`]: { ready: 15, held: 0, sold: 0 }, [`inventory/${ZEN_PERU}`]: { ready: 1, held: 0, sold: 0 } });
+  assert.equal((await transfers.applyApprovedProductTransfers(exists))[0].reason, "TARGET_EXISTS");
+  assert.equal(stock(exists, PERU).ready, 15);
+  const empty = fakeFirestore({ [`inventory/${PERU}`]: { ready: 2, held: 2, sold: 0 } });
+  assert.equal((await transfers.applyApprovedProductTransfers(empty))[0].reason, "NO_FREE_STOCK");
+  assert.equal(empty.store.size, 1);
+  // Only a declared pair of the same beans: never into or out of the Brazil lot, the featured slot or another coffee.
+  const no = (e) => assert.throws(() => transfers.validEntry({ ...entry, ...e }), /TRANSFER_NOT_ALLOWED|INVALID_TRANSFER/);
+  no({ from: BRAZIL_ZEN });
+  no({ from: "enma-amarelo-bourbon" });
+  no({ from: "enma-jimma" });
+  no({ to: BRAZIL_ZEN });
+  no({ from: "enma-quequesques", to: "enma-featured-quequesques" });
+  no({ to: GEISHA });
+  assert.equal(transfers.validEntry(entry, BASE_CATALOG), entry);
+  // The server applies it at start with the featured transfers.
+  const source = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
+  assert.match(source, /const productResults = await productTransfers\.applyApprovedProductTransfers\(db\);/);
+});
+
+test("no double counting elsewhere: not initial stock, not a 定期便 bean; the Peru light roast's own bags stay a 定期便 bean", () => {
+  for (const sku of [ZEN_PERU, GEISHA, KENYA]) {
+    assert.ok(!allowedPaths().includes(`inventory/${sku}`), `${sku} is not registered as initial stock`);
+    assert.equal(beanOf(sku), null, `${sku} is not a 定期便 bean`);
+  }
+  assert.ok(allowedPaths().includes(`inventory/${PERU}`));
+  assert.deepEqual(beanOf(PERU), { sku: PERU, lot: null });
+});
+
+test("store: 禅の深煎り（ペルー） second with 「季節のおすすめ」; Peru light roast sold out; COMING SOON with photo, price, no flavour notes", async () => {
+  const { PRODUCT_DATA, FEATURED_COFFEE } = await storefront();
+  const listed = PRODUCT_DATA.enma.filter((p) => !p.hidden);
+  const byId = Object.fromEntries(listed.map((p) => [p.id, p]));
+  assert.equal(listed[0].id, FEATURED_COFFEE.sku, "the Guatemala slot stays first");
+  const zen = listed[1];
+  assert.deepEqual([zen.id, zen.title.ja, zen.price, zen.weight, zen.roast.ja, zen.saleControl, zen.comingSoon, zen.isSoldOut, zen.promo],
+    [ZEN_PERU, "閻魔　禅の深煎り（ペルー）", "¥1,000", "100g", "深煎り", true, false, false, undefined]);
+  assert.deepEqual(zen.promotion, { active: true, label: { ja: "季節のおすすめ", en: "Seasonal Pick", es: "Recomendación de temporada" } });
+  assert.match(zen.summary.ja, /ペルー アンデスブルー/);
+  assert.deepEqual(zen.origin, byId[PERU].origin, "the same green beans");
+  assert.equal(zen.flavorNotes, undefined, "the dark roast is not cupped yet: no notes");
+  assert.deepEqual([byId[PERU].isSoldOut, byId[PERU].priceNumber], [true, 1500]);
+  for (const [id, price, process, grade] of [[GEISHA, 3500, "ウォッシュド", "SHB"], [KENYA, 1800, "ウォッシュド", "AA"]]) {
+    const p = byId[id];
+    assert.ok(p, `${id} listed`);
+    assert.deepEqual([p.priceNumber, p.process.ja, p.grade.ja, p.roast.ja + p.roastPlanned.ja, p.comingSoon, p.saleControl, p.weight], [price, process, grade, "浅煎り（予定）", true, true, "100g"]);
+    assert.ok(p.image && fs.existsSync(path.join(__dirname, "..", "public", p.image)), `${id} photo`);
+    assert.equal(p.flavorNotes, undefined, `${id}: no tasting notes before cupping`);
+    assert.doesNotMatch(JSON.stringify(p), /20\d\d年\d+月.*販売|発売日|launch date/i, "no launch date");
+  }
+  assert.equal(byId[GEISHA].variety.ja, "ゲイシャ");
+  assert.equal(byId[GEISHA].producer.ja, "タラマンカス農園");
+  assert.equal(byId[KENYA].origin.ja, "ケニア キリニャガ");
+  // The page: staff status wins once the server answered; COMING SOON and 売り切れ have no cart button.
+  const page = fs.readFileSync(path.join(__dirname, "..", "src", "pages", "ProductsPage.jsx"), "utf8");
+  assert.match(page, /if \(sale === "coming_soon"\) return "comingSoon";/);
+  assert.match(page, /if \(sale === "sold_out"\) return "soldOut";/);
+  assert.match(page, /stockStatus\(activeItem\) === "comingSoon" \? \(\s*<button className="modal-cta-link is-disabled" disabled>/);
+  // The admin page has the tab; the routes are behind the staff sign-in of the shipping page.
+  const admin = fs.readFileSync(path.join(__dirname, "..", "src", "pages", "SubscriptionShippingAdminPage.jsx"), "utf8");
+  assert.match(admin, /products: "商品の販売状態"/);
+  const fulfillment = fs.readFileSync(path.join(__dirname, "coffee-subscription-fulfillment.js"), "utf8");
+  assert.ok(fulfillment.indexOf('require("./sale-status").addRoutes(router') > fulfillment.indexOf("router.use(auth.guard);"));
+});

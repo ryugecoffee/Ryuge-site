@@ -33,8 +33,11 @@ test("only counted, packed products are stock-gated; the storefront and the serv
   const soldOut = new Set(all.filter((p) => p.isSoldOut === true).map((p) => p.id));
   const featuredSource = new Set(all.filter((p) => p.featuredAs && p.hidden === true).map((p) => p.id));
   const notOnSale = managed.filter((id) => CATALOG[id].availableForSale !== true);
-  assert.deepEqual(notOnSale.sort(), ["enma-amarelo-bourbon", "enma-quequesques", "enma-zen-dark-roast"]);
-  for (const id of notOnSale) assert.ok(soldOut.has(id) || featuredSource.has(id), `${id} is managed but not on sale, and neither sold out nor featured`);
+  // 2026-11-30: the Peru light roast sold out (its bags moved to 禅の深煎り（ペルー）), and two COMING SOON coffees whose
+  // sale staff switch on once roasted (saleControl, server/sale-status.js).
+  const comingSoon = new Set(all.filter((p) => p.comingSoon === true && p.saleControl === true).map((p) => p.id));
+  assert.deepEqual(notOnSale.sort(), ["enma-amarelo-bourbon", "enma-andes-blue", "enma-kenya-kirinyaga-markia", "enma-panama-talamancas-geisha", "enma-quequesques", "enma-zen-dark-roast"]);
+  for (const id of notOnSale) assert.ok(soldOut.has(id) || featuredSource.has(id) || comingSoon.has(id), `${id} is managed but not on sale, and neither sold out, featured nor COMING SOON`);
 });
 
 test("checkout reserves only the managed part of the cart, and abandoned holds are settled without a scheduler", () => {
