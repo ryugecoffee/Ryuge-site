@@ -89,7 +89,7 @@ export function buildCatalog(inventory = { mode: "unknown" }) {
         (p.ingredients ? ` / 原材料: ${loc(p.ingredients, "ja")}` : "") +
         (p.flavorNotes?.ja ? ` / 風味（${{ direction: "焙煎の方向性・カッピング未確認", tea: "生産者の情報" }[p.flavorBasis] || "仕入れ先情報"}）: ${p.flavorNotes.ja.join("・")}` : "") +
         (p.summary?.ja ? ` / ${p.summary.ja}` : "") +
-        (p.promotion?.active ? ` / ※${p.promotion.label?.ja}（おすすめ枠・100g 1,000円）` : "") +
+        (p.featuredFrom && p.promotion?.active ? ` / ※${p.promotion.label?.ja}（おすすめ枠・100g 1,000円）` : "") +
         (STATE_NOTE[stockStatusOf(p, inventory)] || "") +
         (p.promo ? " / ※プロモーション豆：お一人様2袋まで" : "")
     );

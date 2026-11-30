@@ -352,7 +352,11 @@ test("approved featured stock: two server instances starting at once move the ap
   // Own collection roots (never real data).
   const scoped = { collection: (name) => firestore.collection("emulatorApproved_" + name), runTransaction: (fn) => firestore.runTransaction(fn) };
   await firestore.collection("emulatorApproved_inventory").doc(entry.from).set({ ready: 15, held: 0, sold: 4 });
-  const runs = await Promise.all([applyApprovedTransfers(scoped), applyApprovedTransfers(scoped), applyApprovedTransfers(scoped)]);
+  // The entry was approved while Guatemala was the slot (2026-11-22 to 11-30): exercised with that setting.
+  const { withFeatured } = require("./featured");
+  const { BASE_CATALOG } = require("./catalog");
+  const slot = withFeatured(BASE_CATALOG, { ...require("./featured-coffee.json"), product: entry.from }).featured;
+  const runs = await Promise.all([1, 2, 3].map(() => applyApprovedTransfers(scoped, { featured: slot })));
   assert.equal(runs.filter(([r]) => r.applied === true).length, 1, "applied once");
   for (const [r] of runs) if (!r.applied) assert.equal(r.reason, "ALREADY_DONE");
   const read = async (sku) => (await firestore.collection("emulatorApproved_inventory").doc(sku).get()).data();
@@ -360,6 +364,20 @@ test("approved featured stock: two server instances starting at once move the ap
   assert.deepEqual([(await read(entry.to)).ready, (await read(entry.to)).held, (await read(entry.to)).sold], [15, 0, 0]);
   const audit = (await firestore.collection("emulatorApproved_inventoryTransfers").doc(`approved-${entry.id}`).get()).data();
   assert.deepEqual([audit.status, audit.quantity], ["applied", 15]);
+});
+
+test("featured return: three server instances at once give the earlier featured coffee's free bags back exactly once", { skip }, async () => {
+  const { returnEarlierFeatured } = require("./featured-stock");
+  const scoped = { collection: (name) => firestore.collection("emulatorReturn_" + name), runTransaction: (fn) => firestore.runTransaction(fn) };
+  await scoped.collection("inventory").doc("enma-featured-quequesques").set({ ready: 15, held: 2, sold: 4 });
+  await scoped.collection("inventory").doc("enma-quequesques").set({ ready: 0, held: 0, sold: 7 });
+  await scoped.collection("inventory").doc("enma-featured-zen-andes-blue").set({ ready: 15, held: 0, sold: 0 });
+  const runs = await Promise.all([1, 2, 3].map(() => returnEarlierFeatured(scoped)));
+  assert.equal(runs.flat().reduce((n, r) => n + (r.applied ? r.quantity : 0), 0), 13, "13 free bags, moved once in total");
+  const read = async (sku) => { const d = (await scoped.collection("inventory").doc(sku).get()).data(); return [d.ready, d.held, d.sold]; };
+  assert.deepEqual(await read("enma-featured-quequesques"), [2, 2, 4], "the 2 held bags stay until released");
+  assert.deepEqual(await read("enma-quequesques"), [13, 0, 7]);
+  assert.deepEqual(await read("enma-featured-zen-andes-blue"), [15, 0, 0], "the current slot is never touched");
 });
 
 test("initial stock: real transactions — two applies at once create each record once; an existing record is never touched", { skip }, async () => {

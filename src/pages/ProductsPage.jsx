@@ -299,7 +299,8 @@ export default function ProductsPage({ lang }) {
               >
                 <div className="enma-card-photo">
                   <img src={item.image} alt="" />
-                  {item.promotion?.active && (
+                  {/* The one recommendation: 「今、飲んでほしい珈琲」, on the featured product only (productData.js). */}
+                  {item.featuredFrom && item.promotion?.active && (
                     <span className="enma-promotion-ribbon">{item.promotion.label?.[lang] || item.promotion.label?.ja}</span>
                   )}
                   {stockStatus(item) === "comingSoon" && (
@@ -553,7 +554,7 @@ export default function ProductsPage({ lang }) {
                     <div className="product-detail modal-fade-up">
                       {/* 1. What it is: name, size, price, roast and a short description of the taste. */}
                       <header className="product-detail-head">
-                        {activeItem.promotion?.active && (
+                        {activeItem.featuredFrom && activeItem.promotion?.active && (
                           <span className="product-detail-promo">{loc(activeItem.promotion.label, lang)}</span>
                         )}
                         <h3 className="modal-product-title modal-title-animate" style={{ whiteSpace: "pre-line" }}>

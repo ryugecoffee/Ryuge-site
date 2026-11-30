@@ -60,6 +60,9 @@ async function productNames() {
   try {
     const { PRODUCT_DATA } = await import("../src/productData.js");
     names = Object.fromEntries(Object.values(PRODUCT_DATA).flat().filter((p) => p && p.id).map((p) => [p.id, p.title?.ja || p.id]));
+    // Orders of an earlier 「今、飲んでほしい珈琲」 coffee (enma-featured-X, not in the store any more) keep their coffee's name.
+    const { featuredSkuOf } = require("./featured");
+    for (const p of PRODUCT_DATA.enma || []) if (p?.id && !p.featuredFrom && !names[featuredSkuOf(p.id)]) names[featuredSkuOf(p.id)] = p.title?.ja || p.id;
   } catch {
     names = {};
   }
@@ -150,7 +153,10 @@ async function resumeOrder(db, { orderId, requestId, actor }, { now = Date.now()
 async function sendShippedMail(db, { orderId, to, order }, sendMail, log) {
   const n = await productNames();
   const { CATALOG } = require("./catalog");
-  const items = (order.items || []).map((i) => ({ name: n[i.id] || i.id, quantity: i.quantity, kind: CATALOG[i.id]?.kind || "other" }));
+  const { BASE_CATALOG } = require("./catalog");
+  const { sourceOfFeaturedSku } = require("./featured");
+  // An earlier featured coffee's SKU is no longer in the catalogue: its kind is its coffee's (beans → 袋).
+  const items = (order.items || []).map((i) => ({ name: n[i.id] || i.id, quantity: i.quantity, kind: CATALOG[i.id]?.kind || BASE_CATALOG[sourceOfFeaturedSku(i.id)]?.kind || "other" }));
   const f = order.fulfillment || {};
   // The day it was marked shipped (a mail sent again by staff keeps that day).
   const message = notice.orderShippedMail({ to, ref: ref(orderId), items, method: f.method, trackingNumber: f.trackingNumber, shippedAt: f.shippedAt || Date.now(),

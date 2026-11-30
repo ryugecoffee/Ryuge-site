@@ -302,13 +302,11 @@ const COMING_SOON_NOTICE = {
 };
 // Added to the roast of a coffee not roasted yet: 浅煎り（予定）.
 const ROAST_PLANNED = { ja: "（予定）", en: " (planned)", es: " (previsto)" };
-// The label of a seasonal recommendation (its own label, apart from the featured slot's label in server/featured-coffee.json).
-const SEASONAL_LABEL = { ja: "季節のおすすめ", en: "Seasonal Pick", es: "Recomendación de temporada" };
 
 export const PRODUCT_DATA = {
   enma: [
     {
-      // CEO 2026-11-30: 閻魔 禅の深煎り, now the Peru Andes Blue roasted dark (100 g, ¥1,000, with SEASONAL_LABEL). Its own SKU:
+      // CEO 2026-11-30: 閻魔 禅の深煎り, now the Peru Andes Blue roasted dark (100 g, ¥1,000), a regular product. Its own SKU:
       // never the earlier Brazil 禅の深煎り below (enma-zen-dark-roast, the Brazil lot). Its 15 bags were moved from the light
       // roast (server/product-transfers.js); the origin facts are the Andes Blue's own (the same green beans).
       id: "enma-zen-andes-blue",
@@ -335,8 +333,9 @@ export const PRODUCT_DATA = {
       priceNumber: 1000,
       roast: { ja: "深煎り", en: "Dark Roast", es: "Tueste oscuro" },
       // No flavour notes: the dark roast has not been cupped yet (the light roast's notes are not carried over).
-      promotion: { active: true, label: SEASONAL_LABEL },
-      saleControl: true, // 販売中 / 売り切れ / COMING SOON switched by staff (server/sale-status.js); on sale by default
+      // Sold only through the featured slot (server/catalog.js featuredOnly): no regular price; shown 売り切れ if the
+      // slot moves to another coffee, until the CEO gives it one.
+      featuredOnly: true,
       comingSoon: false,
       requiresInventory: true, // = server/catalog.js requiresInventory: "近日公開" until inventory is on
       notice: MADE_TO_ORDER,
@@ -450,8 +449,8 @@ export const PRODUCT_DATA = {
       grade: { ja: "SHB", en: "SHB", es: "SHB" },
       arrival: { ja: "2026年7月", en: "July 2026", es: "julio de 2026" },
       drying: { ja: "天日乾燥", en: "Sun-dried", es: "Secado al sol" },
-      price: "¥1,000",
-      priceNumber: 1000,
+      price: "¥1,500",
+      priceNumber: 1500, // regular price (CEO 2026-11-30); the featured slot moved to 禅の深煎り
       roast: { ja: "浅煎り", en: "Light Roast", es: "Tueste claro" },
       flavorNotes: { ja: ["グリーンアップル","シトラス","ブラウンシュガー"], en: ["Green Apple","Citrus","Brown Sugar"], es: ["Manzana verde","Cítricos","Azúcar moreno"] },
       comingSoon: false, // on sale with inventory on (sales cap per product)
@@ -952,7 +951,7 @@ export const FEATURED_COFFEE = Object.freeze({
     priceNumber: FEATURED_CONFIG.priceYen,
     size: `${FEATURED_CONFIG.contentG}g`,
     weight: `${FEATURED_CONFIG.contentG}g`,
-    promo: true, // 2 bags per customer in total, every featured coffee and 禅の深煎り counted together (server/featured.js)
+    promo: true, // 2 bags per customer in total, every featured coffee (past ones included) counted together (server/featured.js)
     promotion: { active: true, label: FEATURED_CONFIG.label },
     comingSoon: false,
     isSoldOut: false,
@@ -961,4 +960,22 @@ export const FEATURED_COFFEE = Object.freeze({
   source.hidden = true;
   source.featuredAs = FEATURED_SKU;
   PRODUCT_DATA.enma.unshift(featured);
+}
+// A coffee sold only through the slot (featuredOnly) is not sold while another coffee is featured (= server/featured.js).
+for (const product of PRODUCT_DATA.enma) {
+  if (product.featuredOnly && !product.featuredFrom && product.id !== FEATURED_CONFIG.product) product.isSoldOut = true;
+}
+// One special price (CEO 2026-11-30, permanent): 100 g of beans at ¥1,000 is the featured coffee only; any other listed bean
+// offered at ¥1,000 fails here (= server/featured.js assertOneSpecialPrice).
+{
+  const special = PRODUCT_DATA.enma.filter((p) => p.category === "beans" && !p.hidden && !p.isSoldOut && p.priceNumber === FEATURED_CONFIG.priceYen);
+  if (special.length !== 1 || special[0].id !== FEATURED_SKU) throw new Error(`Only the featured coffee is 100 g at ¥${FEATURED_CONFIG.priceYen}: ${special.map((p) => p.id).join(", ")}`);
+}
+// One recommendation only (CEO 2026-11-30, permanent): the featured slot's label (server/featured-coffee.json) is the single label,
+// on the single featured product. No other product carries a recommendation label or ribbon (the earlier seasonal label
+// is abolished for good). A product data change that adds one fails here, so the store and CI refuse it.
+for (const product of Object.values(PRODUCT_DATA).flat()) {
+  if (product && product.promotion !== undefined && product.id !== FEATURED_SKU) {
+    throw new Error(`Only the featured coffee (${FEATURED_SKU}) carries a recommendation label; remove promotion from ${product.id}`);
+  }
 }

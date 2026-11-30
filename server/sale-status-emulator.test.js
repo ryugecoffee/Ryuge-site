@@ -27,21 +27,27 @@ test("the Peru move with a held bag, run by many instances at once: 15 bags in t
   const transfers = require("./product-transfers");
   const inventory = require("./inventory");
   const tag = crypto.randomUUID().slice(0, 8);
-  const entry = { ...transfers.APPROVED_PRODUCT_TRANSFERS[0], id: `emulator-${tag}` };
+  // The Peru move ran while Guatemala was the featured coffee: exercised with that setting.
+  const { withFeatured } = require("./featured");
+  const { BASE_CATALOG } = require("./catalog");
+  const era = withFeatured(BASE_CATALOG, { ...require("./featured-coffee.json"), product: "enma-quequesques" });
+  const peru = transfers.APPROVED_PRODUCT_TRANSFERS.find((e) => e.id === "2026-11-30-andes-blue-to-zen");
+  const entry = { ...peru, id: `emulator-${tag}` };
+  const opts = { base: era.catalog, featured: era.featured };
   // Fresh records for this run (the emulator is shared by the test files).
   await db.recursiveDelete(db.collection("inventory"));
   await db.collection("inventory").doc(PERU).set({ ready: 15, held: 0, sold: 3 });
   const reservation = await inventory.reserve(db, [{ id: PERU, quantity: 2 }]); // a checkout in progress
-  const results = await Promise.all(Array.from({ length: 5 }, () => transfers.applyApprovedProductTransfer(db, entry)));
+  const results = await Promise.all(Array.from({ length: 5 }, () => transfers.applyApprovedProductTransfer(db, entry, opts)));
   assert.equal(results.filter((r) => r.applied).length, 1, "applied once although five instances ran it together");
   assert.deepEqual([await counts(PERU), await counts(ZEN)], [{ ready: 2, held: 2, sold: 3 }, { ready: 13, held: 0, sold: 0 }]);
   // The checkout is abandoned: the 2 bags come back and the top-up moves them (again run concurrently).
   await inventory.releaseWithoutPayment(db, reservation);
-  await Promise.all(Array.from({ length: 5 }, () => transfers.applyApprovedProductTransfer(db, entry)));
+  await Promise.all(Array.from({ length: 5 }, () => transfers.applyApprovedProductTransfer(db, entry, opts)));
   assert.deepEqual([await counts(PERU), await counts(ZEN)], [{ ready: 0, held: 0, sold: 3 }, { ready: 15, held: 0, sold: 0 }]);
   const log = (await db.collection("inventoryTransfers").doc(`approved-${entry.id}`).get()).data();
   assert.deepEqual([log.quantity, log.shortBy, log.complete, log.moves.length], [15, 0, true, 2]);
-  assert.equal((await transfers.applyApprovedProductTransfer(db, entry)).reason, "ALREADY_DONE");
+  assert.equal((await transfers.applyApprovedProductTransfer(db, entry, opts)).reason, "ALREADY_DONE");
 });
 
 test("COMING SOON → roasted stock → on sale, on real Firestore; a double click registers once", { skip }, async () => {

@@ -52,7 +52,7 @@ const checkout = (db, cart, promo = null) => {
 };
 
 test("final prices and roasts: the server charges exactly what the store shows", async () => {
-  const expected = { [ZEN]: 1000, [REGULAR]: 1300, "enma-jimma": 1500, "enma-quequesques": 1000, "enma-andes-blue": 1500, "enma-karamo": 1800, "enma-kindiio": 2050 };
+  const expected = { [ZEN]: 1000, [REGULAR]: 1300, "enma-jimma": 1500, "enma-quequesques": 1500, "enma-andes-blue": 1500, "enma-karamo": 1800, "enma-kindiio": 2050 };
   for (const [id, price] of Object.entries(expected)) assert.equal(CATALOG[id].price, price, id);
   const { PRODUCT_DATA } = await import(path.join(__dirname, "..", "src", "productData.js"));
   const byId = Object.fromEntries(PRODUCT_DATA.enma.map((p) => [p.id, p]));
@@ -70,13 +70,20 @@ test("final prices and roasts: the server charges exactly what the store shows",
   assert.equal(quote.total, 1300 + 2000 + 1500 + 250);
 });
 
-test("Guatemala Quequesques (light roast): 100 g at ¥1,000 incl. tax, shown and charged the same (CEO 2026-11-22)", async () => {
-  // Sold as 「今、飲んでほしい珈琲」 (its featured SKU, server/featured.js); the regular SKU keeps ¥1,000 for its return.
-  const SLOT = "enma-featured-quequesques";
-  assert.deepEqual([CATALOG["enma-quequesques"].price, CATALOG[SLOT].price, CATALOG[SLOT].contentG, CATALOG[SLOT].availableForSale], [1000, 1000, 100, true]);
+test("Guatemala back on the regular shelf at ¥1,500; the ¥1,000 slot is 禅の深煎り（ペルー）, shown and charged the same (CEO 2026-11-30)", async () => {
+  // Guatemala left 「今、飲んでほしい珈琲」: its regular SKU is on sale at its regular price, without the 2-bag limit.
+  const g = CATALOG["enma-quequesques"];
+  assert.deepEqual([g.price, g.availableForSale, g.promo, g.featuredAs], [1500, true, undefined, undefined]);
+  assert.equal(CATALOG["enma-featured-quequesques"], undefined, "the earlier featured SKU is no longer sold");
+  const regular = quoteOrder([{ id: "enma-quequesques", quantity: 3 }], { prefecture: "東京都" });
+  assert.deepEqual([regular.subtotal, regular.items[0].promo], [4500, false], "no limit, ¥1,500 a bag");
+  const SLOT = "enma-featured-zen-andes-blue";
+  assert.deepEqual([CATALOG[SLOT].price, CATALOG[SLOT].contentG, CATALOG[SLOT].availableForSale, CATALOG[SLOT].promo], [1000, 100, true, true]);
   const { PRODUCT_DATA } = await import(path.join(__dirname, "..", "src", "productData.js"));
-  const guatemala = PRODUCT_DATA.enma.find((p) => p.id === SLOT);
-  assert.deepEqual([guatemala.price, guatemala.priceNumber, guatemala.size, guatemala.roast.ja, guatemala.isSoldOut], ["¥1,000", 1000, "100g", "浅煎り", false]);
+  const guatemala = PRODUCT_DATA.enma.find((p) => p.id === "enma-quequesques");
+  assert.deepEqual([guatemala.price, guatemala.priceNumber, guatemala.hidden, guatemala.isSoldOut, guatemala.promotion], ["¥1,500", 1500, undefined, false, undefined]);
+  const zen = PRODUCT_DATA.enma.find((p) => p.id === SLOT);
+  assert.deepEqual([zen.price, zen.priceNumber, zen.size, zen.roast.ja, zen.isSoldOut], ["¥1,000", 1000, "100g", "深煎り", false]);
   // What /quote shows and /create-payment-intent charges (both quoteOrder): 1 bag by Letter Pack Light ¥250.
   const one = quoteOrder([{ id: SLOT, quantity: 1, price: 1500 }], { prefecture: "東京都" });
   assert.deepEqual([one.subtotal, one.shipping, one.total], [1000, 250, 1250], "the browser's price is never read");

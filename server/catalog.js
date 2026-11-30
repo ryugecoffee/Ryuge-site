@@ -28,18 +28,21 @@ const BASE_CATALOG = Object.freeze({
   "enma-zen-dark-roast": { price: 1000, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: false, managedStock: true, requiresInventory: true, promo: true, lot: "brazil-amarelo-bourbon" },
   "enma-amarelo-bourbon": { price: 1300, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: false, managedStock: true, requiresInventory: true, lot: "brazil-amarelo-bourbon" },
   "enma-jimma": { price: 1500, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: true, managedStock: true, requiresInventory: true },
-  "enma-quequesques": { price: 1000, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: true, managedStock: true, requiresInventory: true },
+  // Regular price ¥1,500 (CEO 2026-11-30, back from the 「今、飲んでほしい珈琲」 slot; its featured bags return automatically).
+  "enma-quequesques": { price: 1500, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: true, managedStock: true, requiresInventory: true },
   // CEO 2026-11-30: the regular light roast is sold out; its 15 free bags moved to 禅の深煎り（ペルー） below
   // (server/product-transfers.js). Off sale; its stock record and past orders stay.
   // Not a 定期便 bean any more (subscriptionBean): a bag released by a checkout must not be held again for a delivery
   // before the approved move takes it (deliveries already being prepared ship as before).
   "enma-andes-blue": { price: 1500, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: false, managedStock: true, requiresInventory: true, subscriptionBean: false },
-  // 閻魔 禅の深煎り（ペルー アンデスブルー）, CEO 2026-11-30: the same Peru Andes Blue beans, roasted dark, ¥1,000, 「季節のおすすめ」.
+  // 閻魔 禅の深煎り（ペルー アンデスブルー）, CEO 2026-11-30: the same Peru Andes Blue beans, roasted dark. Sold only as the
+  // 「今、飲んでほしい珈琲」 slot (¥1,000, 2 bags per customer): featuredOnly — it has no regular price, so when another coffee
+  // takes the slot it is not sold at all (never a second ¥1,000 bean) until the CEO gives it a regular price.
   // Its own SKU and stock record: never the earlier Brazil 禅の深煎り (enma-zen-dark-roast, its lot brazil-amarelo-bourbon and
   // its promo limit), never in a lot. Its first stock is moved, not registered: stockFrom names the only product its bags may
   // come from (server/product-transfers.js), so the same bags are never counted twice. Not a 定期便 bean (subscriptionBean).
   "enma-zen-andes-blue": { price: 1000, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: true, managedStock: true, requiresInventory: true,
-    stockFrom: "enma-andes-blue", subscriptionBean: false, saleControl: { defaultStatus: "on_sale" } },
+    stockFrom: "enma-andes-blue", subscriptionBean: false, featuredOnly: true },
   // Green beans bought, not roasted yet (CEO 2026-11-30): shown as COMING SOON with photo, description and price, never
   // purchasable until staff register the roasted bags and switch them on sale (server/sale-status.js, the admin page).
   // availableForSale is the default status (coming soon = false); the payment server applies the status set by staff.
