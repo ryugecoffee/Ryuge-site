@@ -478,6 +478,9 @@ if (INVENTORY_ENABLED) setInterval(reconcileSoon, 5 * 60 * 1000).unref?.();
 if (INVENTORY_ENABLED) {
   const applyApproved = async (attempt) => {
     try {
+      // The coffee that left the 「今、飲んでほしい珈琲」 slot gets its bags back first (server/featured-stock.js).
+      const returned = await featuredStock.returnEarlierFeatured(db);
+      if (returned.length) console.log("Featured stock (returned):", JSON.stringify(returned));
       const results = await featuredStock.applyApprovedTransfers(db);
       console.log("Featured stock (approved):", JSON.stringify(results.map(({ id, applied, reason, quantity }) => ({ id, applied, reason, quantity }))));
       // Product to product of the same beans (server/product-transfers.js), e.g. Peru light roast -> 禅の深煎り（ペルー）.
@@ -494,6 +497,10 @@ if (INVENTORY_ENABLED) {
   // Bags held by a checkout or a 定期便 delivery at the first move are moved once released (server/product-transfers.js):
   // checked every 5 minutes; a finished move costs one read.
   setInterval(() => {
+    // Bags of an earlier featured coffee released since (a checkout given up) go back to its regular product.
+    featuredStock.returnEarlierFeatured(db)
+      .then((returned) => { if (returned.length) console.log("Featured stock (returned):", JSON.stringify(returned)); })
+      .catch((error) => console.error("Featured stock return failed:", error.message));
     productTransfers.applyApprovedProductTransfers(db)
       .then((results) => { for (const r of results) if (r.applied) console.log("Product stock transfer (top-up):", JSON.stringify({ id: r.id, quantity: r.quantity, toppedUp: r.toppedUp, complete: r.complete })); })
       .catch((error) => console.error("Product stock transfer (top-up) failed:", error.message));

@@ -1,6 +1,6 @@
 {
   "_how_to_change": "docs/featured-coffee.md: change only `product`, then move stock with /internal/inventory/featured-transfer.",
-  "product": "enma-quequesques",
+  "product": "enma-zen-andes-blue",
   "priceYen": 1000,
   "contentG": 100,
   "label": {

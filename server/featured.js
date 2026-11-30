@@ -48,27 +48,48 @@ function validateFeatured(config, baseCatalog) {
   if (base.managedStock !== true) refuse(`${product} has no counted stock`);
   if (base.promo === true) refuse(`${product} is a promotional bean (2-bag limit)`);
   if (base.lot) refuse(`${product} shares a lot with other products`);
+  // A product whose sale staff switch (COMING SOON etc., server/sale-status.js) is made a regular product first.
+  if (base.saleControl) refuse(`${product} is under sale control (COMING SOON / staff status)`);
   const sku = featuredSkuOf(product);
   if (Object.prototype.hasOwnProperty.call(baseCatalog, sku)) refuse(`${sku} already exists`);
   return { product, sku, priceYen: FEATURED_PRICE_YEN, contentG: FEATURED_CONTENT_G, label: { ...config.label } };
 }
 
 // The regular catalogue plus the featured slot: the featured SKU on sale at ¥1,000, its regular product off sale.
+// Switching the slot is this one setting: the coffee that leaves it is back on the regular shelf at its own regular price
+// (its bags come back from the earlier featured SKU automatically, server/featured-stock.js returnEarlierFeatured). A coffee
+// sold only through the slot (featuredOnly: no regular price) is simply not sold once it leaves.
 function withFeatured(baseCatalog, config) {
   const featured = validateFeatured(config, baseCatalog);
   const base = baseCatalog[featured.product];
+  const offSlot = Object.fromEntries(Object.entries(baseCatalog)
+    .filter(([sku, p]) => p.featuredOnly === true && sku !== featured.product)
+    .map(([sku, p]) => [sku, Object.freeze({ ...p, availableForSale: false })]));
   const catalog = {
     ...baseCatalog,
+    ...offSlot,
     [featured.product]: Object.freeze({ ...base, availableForSale: false, featuredAs: featured.sku }),
     [featured.sku]: Object.freeze({
       price: featured.priceYen, weightG: base.weightG, kind: "beans", contentG: featured.contentG, flatMail: true,
       availableForSale: true, managedStock: true, requiresInventory: true, promo: true, featured: true, featuredFrom: featured.product,
     }),
   };
+  assertOneSpecialPrice(catalog, featured.sku);
   return { catalog: Object.freeze(catalog), featured: Object.freeze(featured) };
+}
+
+// 「今、飲んでほしい珈琲」 is the shop's one special-price offer (CEO 2026-11-30, permanent): 100 g of coffee beans at ¥1,000 incl.
+// tax exists exactly once on the whole site — the featured SKU. A 100 g bean that is or can be on sale (staff can switch a
+// sale-controlled product on) at ¥1,000 anywhere else stops the server from starting and fails CI.
+function assertOneSpecialPrice(catalog, featuredSku) {
+  const special = Object.entries(catalog).filter(([, p]) => p.kind === "beans" && p.contentG === FEATURED_CONTENT_G && p.price === FEATURED_PRICE_YEN
+    && (p.availableForSale === true || Boolean(p.saleControl))).map(([sku]) => sku);
+  if (special.length !== 1 || special[0] !== featuredSku) refuse(`100 g at ¥${FEATURED_PRICE_YEN} must be the featured coffee only (found: ${special.join(", ") || "none"})`);
+  const slots = Object.entries(catalog).filter(([, p]) => p.featured === true && p.availableForSale === true).map(([sku]) => sku);
+  if (slots.length !== 1) refuse(`exactly one featured product must be on sale (found: ${slots.join(", ") || "none"})`);
 }
 
 module.exports = {
   FEATURED_SKU_PREFIX, FEATURED_PRICE_YEN, FEATURED_CONTENT_G, FeaturedConfigError,
-  featuredSkuOf, sourceOfFeaturedSku, validateFeatured, withFeatured,
+  featuredSkuOf, sourceOfFeaturedSku, validateFeatured, withFeatured, assertOneSpecialPrice,
 };

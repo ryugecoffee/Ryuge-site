@@ -10,7 +10,7 @@
 // between. Each apply leaves one audit record (inventoryTransfers/{plan hash}); a repeat changes nothing.
 const crypto = require("node:crypto");
 const { BASE_CATALOG, FEATURED } = require("./catalog");
-const { sourceOfFeaturedSku } = require("./featured");
+const { sourceOfFeaturedSku, featuredSkuOf } = require("./featured");
 
 const MAX_QUANTITY = 1000;
 const LOG_COLLECTION = "inventoryTransfers";
@@ -134,6 +134,43 @@ async function applyApprovedTransfer(db, entry, { featured = FEATURED, base = BA
   }));
 }
 
+// ---- When the slot changes: the coffee that left it gets its bags back, automatically (CEO 2026-11-30, permanent) ----
+// For every earlier featured SKU (enma-featured-X, X no longer in the slot), all free bags (ready − held) move back to the
+// regular product X, in one transaction each, with an audit record the Factory view reads. Bags held by a checkout in
+// progress stay until released (or sold: their sale stays in the featured SKU's history); the server runs this at start
+// and every 5 minutes, so released bags follow. The current featured SKU is never touched. Nothing is counted twice: the
+// featured SKU loses exactly what the regular product gains.
+async function returnEarlierFeatured(db, { featured = FEATURED, base = BASE_CATALOG, now = Date.now() } = {}) {
+  const { retryOnContention } = require("./coffee-subscription-records");
+  const sources = Object.keys(base).filter((sku) => base[sku].managedStock === true && base[sku].kind === "beans" && featuredSkuOf(sku) !== featured.sku);
+  const results = [];
+  for (const source of sources) {
+    const sku = featuredSkuOf(source);
+    if (Object.prototype.hasOwnProperty.call(base, sku)) continue;
+    const result = await retryOnContention(() => db.runTransaction(async (tx) => {
+      const [fromSnap, toSnap] = await Promise.all([tx.get(stockRef(db, sku)), tx.get(stockRef(db, source))]);
+      const from = stockOf(fromSnap);
+      if (!from) return null;
+      if (!counted(from)) return { from: sku, to: source, applied: false, reason: "INVALID_SOURCE" };
+      const quantity = from.ready - from.held;
+      if (quantity < 1) return null;
+      const to = stockOf(toSnap);
+      if (to !== null && !counted(to)) return { from: sku, to: source, applied: false, reason: "INVALID_TARGET" };
+      const at = new Date(now);
+      const after = { from: { ...from, ready: from.ready - quantity }, to: to ? { ...to, ready: to.ready + quantity } : { ready: quantity, held: 0, sold: 0 } };
+      tx.update(stockRef(db, sku), { ready: after.from.ready });
+      if (to) tx.update(stockRef(db, source), { ready: after.to.ready });
+      else tx.create(stockRef(db, source), { ...after.to, createdAt: at, createdBy: "featured-return" });
+      tx.create(db.collection(LOG_COLLECTION).doc(`return-${sku}-${at.getTime()}-${crypto.randomUUID().slice(0, 8)}`), {
+        kind: "approved", id: "featured-return", status: "applied", from: sku, to: source, quantity, before: { from, to }, after, at,
+        approval: "おすすめ枠の切り替え：旧おすすめ商品の残り在庫を通常商品へ自動で戻す（CEO 2026-11-30 の恒久仕様）" });
+      return { from: sku, to: source, applied: true, quantity, heldLeft: from.held };
+    }));
+    if (result) results.push(result);
+  }
+  return results;
+}
+
 async function applyApprovedTransfers(db, options = {}) {
   const results = [];
   for (const entry of options.entries || APPROVED_TRANSFERS) results.push(await applyApprovedTransfer(db, entry, options));
@@ -142,5 +179,5 @@ async function applyApprovedTransfers(db, options = {}) {
 
 module.exports = {
   validTransfer, previewFeaturedTransfer, applyFeaturedTransfer, TransferError, LOG_COLLECTION, MAX_QUANTITY,
-  APPROVED_TRANSFERS, applyApprovedTransfer, applyApprovedTransfers,
+  APPROVED_TRANSFERS, applyApprovedTransfer, applyApprovedTransfers, returnEarlierFeatured,
 };

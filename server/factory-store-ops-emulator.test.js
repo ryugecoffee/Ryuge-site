@@ -274,7 +274,9 @@ test("inventory.status: a ledger built by the shop's own steps agrees with its r
     "inventory/mokkan-oku-yame-genmaicha": 5, [`inventoryLots/${BRAZIL}`]: 8 };
   const preview = await initialStock.previewInitialStock(own, counted, { projectId: project });
   assert.equal((await initialStock.applyInitialStock(own, counted, { projectId: project, expectedProjectId: project, planHash: preview.planHash, approval: "CEO承認（テスト）" })).applied, true);
-  assert.equal((await featuredStock.applyApprovedTransfers(own))[0].quantity, 15);
+  // The Guatemala era (2026-11-22 to 11-30): its approved move into the slot, with that setting.
+  const guatemalaSlot = require("./featured").withFeatured(require("./catalog").BASE_CATALOG, { ...require("./featured-coffee.json"), product: "enma-quequesques" }).featured;
+  assert.equal((await featuredStock.applyApprovedTransfers(own, { featured: guatemalaSlot }))[0].quantity, 15);
   assert.equal((await adjustInventory(own, { sku: "enma-jimma", action: "stock_in", quantity: 4, requestId: `req-status-${project}`, trustedActor: actor })).applied, true);
 
   // 2. Store checkouts, as /create-payment-intent and the Stripe webhook run them.
@@ -342,8 +344,10 @@ test("inventory.status: a ledger built by the shop's own steps agrees with its r
   assert.deepEqual(item("enma-kindiio"), [5, 0, 1, 5, "in_stock"]);
   // 2026-11-30: the Peru light roast is off sale (its bags moved to 禅の深煎り（ペルー））; its record is still reconciled.
   assert.deepEqual(item("enma-andes-blue"), [5, 0, 0, 5, "not_for_sale"]);
-  assert.deepEqual(item("enma-featured-quequesques"), [15, 2, 0, 13, "in_stock"], "moved in, 2 held by the open checkout");
-  assert.deepEqual(item("enma-quequesques"), [5, 0, 0, 5, "not_for_sale"], "the regular product: what was not moved");
+  // Read after the slot moved to 禅の深煎り（ペルー）: Guatemala's earlier featured SKU is not sold any more (its free bags go back
+  // to the regular product, server/featured-stock.js), and the regular Guatemala is on sale again.
+  assert.deepEqual(item("enma-featured-quequesques"), [15, 2, 0, 13, "not_for_sale"], "moved in, 2 held by the open checkout");
+  assert.deepEqual(item("enma-quequesques"), [5, 0, 0, 5, "in_stock"], "the regular product: what was not moved");
   assert.deepEqual(item("enma-zen-dark-roast"), [3, 0, 1, 3, "not_for_sale"]);
   assert.deepEqual(item("enma-amarelo-bourbon"), [5, 1, 1, 4, "not_for_sale"]);
   assert.deepEqual(item("enma-coffee-bag"), [3, 0, 0, 3, "low"]);

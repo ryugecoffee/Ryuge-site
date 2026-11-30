@@ -14,13 +14,22 @@
 //  - No free bag yet: nothing is written, it is tried again at the next start.
 //  - One audit record inventoryTransfers/approved-{id} (the same collection and fields Factory's inventory.status reads);
 //    a restart or a second instance changes nothing.
-const { CATALOG } = require("./catalog");
+const { CATALOG, FEATURED } = require("./catalog");
 const { LOG_COLLECTION } = require("./featured-stock");
 
 class ProductTransferError extends Error {}
 const fail = (code) => { throw new ProductTransferError(code); };
 
 const APPROVED_PRODUCT_TRANSFERS = Object.freeze([
+  // 「今、飲んでほしい珈琲」 moves from Guatemala to 禅の深煎り（ペルー） (CEO 2026-11-30): its 15 bags go into the slot's own SKU
+  // (¥1,000, 2 per customer), with the same top-up for bags held at the moment. Runs only while 禅の深煎り is the slot.
+  Object.freeze({
+    id: "2026-11-30-zen-andes-blue-featured",
+    from: "enma-zen-andes-blue",
+    to: "enma-featured-zen-andes-blue",
+    maxQuantity: 15,
+    approval: "CEO依頼 2026-11-30：「今、飲んでほしい珈琲」をグアテマラから禅の深煎り（ペルー）へ切り替え、禅の深煎りの在庫15袋をおすすめ枠へ移動",
+  }),
   Object.freeze({
     id: "2026-11-30-andes-blue-to-zen",
     from: "enma-andes-blue",
@@ -39,15 +48,21 @@ const stockOf = (snap) => {
 
 // Checked against the catalogue as sold (CATALOG), so a product in the featured slot (featuredAs) or the slot itself is
 // refused too.
-function validEntry(entry, base = CATALOG) {
+// Two kinds of move: a product made from another's beans (stockFrom), or a coffee into the featured slot while it is the
+// coffee featured now (featured: the setting).
+function validEntry(entry, base = CATALOG, featured = FEATURED) {
   const has = (sku) => Object.prototype.hasOwnProperty.call(base, sku);
   if (!entry || !/^[a-z0-9-]{8,80}$/.test(String(entry.id || ""))) fail("INVALID_TRANSFER");
   if (!has(entry.from) || !has(entry.to) || entry.from === entry.to) fail("INVALID_TRANSFER");
   const from = base[entry.from];
   const to = base[entry.to];
-  if (to.stockFrom !== entry.from) fail("TRANSFER_NOT_ALLOWED");
+  if (entry.from === featured.product && entry.to === featured.sku) {
+    if (to.featured !== true || to.featuredFrom !== entry.from || from.lot || from.kind !== "beans") fail("TRANSFER_NOT_ALLOWED");
+  } else {
+    if (to.stockFrom !== entry.from) fail("TRANSFER_NOT_ALLOWED");
   for (const p of [from, to]) {
-    if (p.managedStock !== true || p.kind !== "beans" || p.contentG !== 100 || p.lot || p.featured || p.featuredFrom || p.featuredAs) fail("TRANSFER_NOT_ALLOWED");
+      if (p.managedStock !== true || p.kind !== "beans" || p.contentG !== 100 || p.lot || p.featured || p.featuredFrom || p.featuredAs) fail("TRANSFER_NOT_ALLOWED");
+    }
   }
   if (!Number.isSafeInteger(entry.maxQuantity) || entry.maxQuantity < 1 || entry.maxQuantity > 1000) fail("INVALID_QUANTITY");
   if (String(entry.approval || "").trim().length < 4) fail("APPROVAL_REQUIRED");
@@ -58,9 +73,18 @@ function validEntry(entry, base = CATALOG) {
 // held any more (a held bag ends sold or released; once none is held, what is free now is all there will be).
 const completeAfter = (moved, max, fromAfter) => moved >= max || fromAfter.held === 0;
 
-async function applyApprovedProductTransfer(db, raw, { base = CATALOG, now = Date.now() } = {}) {
-  const entry = validEntry(raw, base);
-  const logRef = db.collection(LOG_COLLECTION).doc(`approved-${entry.id}`);
+async function applyApprovedProductTransfer(db, raw, { base = CATALOG, featured = FEATURED, now = Date.now() } = {}) {
+  // A move already finished is never looked at again (the products may have changed since, e.g. a coffee now featured).
+  const logRef = db.collection(LOG_COLLECTION).doc(`approved-${raw?.id}`);
+  const finished = await logRef.get();
+  if (finished.exists && (finished.data().status !== "applied" || finished.data().complete === true)) {
+    return { id: raw.id, applied: false, reason: "ALREADY_DONE", status: finished.data().status, quantity: finished.data().quantity };
+  }
+  // A move into the featured slot runs only while that coffee is the one featured (an old entry never runs after a switch).
+  const into = Object.prototype.hasOwnProperty.call(base, raw?.to || "") && base[raw.to].featured === true;
+  if (into && (raw.from !== featured.product || raw.to !== featured.sku)) return { id: raw.id, applied: false, reason: "NOT_CURRENT_SETTING" };
+  if (!into && String(raw?.to || "").startsWith("enma-featured-") && !Object.prototype.hasOwnProperty.call(base, raw.to)) return { id: raw.id, applied: false, reason: "NOT_CURRENT_SETTING" };
+  const entry = validEntry(raw, base, featured);
   const fromRef = db.collection("inventory").doc(entry.from);
   const toRef = db.collection("inventory").doc(entry.to);
   const { retryOnContention } = require("./coffee-subscription-records");

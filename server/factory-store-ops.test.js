@@ -333,14 +333,16 @@ test("inventory.status: the numbers, the 定期便 needs and open orders, withou
   const item = (sku) => answer.items.find((i) => i.sku === sku);
   assert.deepEqual(item("enma-jimma"), { sku: "enma-jimma", name: "閻魔　エチオピア ジンマ", kind: "beans", forSale: true, featured: false, lot: null,
     ready: 12, held: 1, sold: 2, available: 11, state: "in_stock", saleStatus: null, storefront: "on_sale" });
-  assert.deepEqual([item("enma-featured-quequesques").featured, item("enma-featured-quequesques").forSale, item("enma-featured-quequesques").available], [true, true, 13]);
-  assert.deepEqual([item("enma-quequesques").featured, item("enma-quequesques").state, item("enma-quequesques").available], [false, "not_for_sale", 4],
-    "the featured coffee's regular product is off sale meanwhile; its own stock is kept apart");
+  // 2026-11-30: Guatemala left the slot (now 禅の深煎り（ペルー））: its earlier featured SKU is not sold (its bags go back to the
+  // regular product, server/featured-stock.js), and the regular Guatemala is on sale again at ¥1,500.
+  assert.deepEqual([item("enma-featured-quequesques").featured, item("enma-featured-quequesques").forSale, item("enma-featured-quequesques").available], [true, false, 13]);
+  assert.deepEqual([item("enma-quequesques").featured, item("enma-quequesques").state, item("enma-quequesques").available], [false, "in_stock", 4]);
   assert.equal(item("enma-featured-quequesques").name, item("enma-quequesques").name, "the same product name");
   assert.deepEqual(item("enma-featured-andes-blue"), { sku: "enma-featured-andes-blue", name: "閻魔　ペルー アンデスブルー", kind: "beans", forSale: false, featured: true,
     lot: null, ready: 2, held: 0, sold: 5, available: 2, state: "not_for_sale", saleStatus: null, storefront: "hidden" });
   // 2026-11-30: what the store shows, as the store page and the admin page (server/sale-status.js storefrontState).
-  assert.equal(item("enma-quequesques").storefront, "hidden", "the featured coffee's regular product is not listed");
+  assert.equal(item("enma-quequesques").storefront, "on_sale", "back on the regular shelf");
+  assert.deepEqual([item("enma-zen-andes-blue").storefront, item("enma-featured-zen-andes-blue").storefront], ["hidden", "sold_out"], "the slot's regular product is not listed; the slot has no record in this ledger");
   assert.deepEqual([item("enma-panama-talamancas-geisha").saleStatus, item("enma-panama-talamancas-geisha").storefront, item("enma-panama-talamancas-geisha").forSale],
     ["coming_soon", "coming_soon", false]);
   assert.deepEqual([item("enma-andes-blue").storefront, item("enma-andes-blue").forSale], ["sold_out", false]);
