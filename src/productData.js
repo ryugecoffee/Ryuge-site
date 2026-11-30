@@ -302,13 +302,11 @@ const COMING_SOON_NOTICE = {
 };
 // Added to the roast of a coffee not roasted yet: 浅煎り（予定）.
 const ROAST_PLANNED = { ja: "（予定）", en: " (planned)", es: " (previsto)" };
-// The label of a seasonal recommendation (its own label, apart from the featured slot's label in server/featured-coffee.json).
-const SEASONAL_LABEL = { ja: "季節のおすすめ", en: "Seasonal Pick", es: "Recomendación de temporada" };
 
 export const PRODUCT_DATA = {
   enma: [
     {
-      // CEO 2026-11-30: 閻魔 禅の深煎り, now the Peru Andes Blue roasted dark (100 g, ¥1,000, with SEASONAL_LABEL). Its own SKU:
+      // CEO 2026-11-30: 閻魔 禅の深煎り, now the Peru Andes Blue roasted dark (100 g, ¥1,000), a regular product. Its own SKU:
       // never the earlier Brazil 禅の深煎り below (enma-zen-dark-roast, the Brazil lot). Its 15 bags were moved from the light
       // roast (server/product-transfers.js); the origin facts are the Andes Blue's own (the same green beans).
       id: "enma-zen-andes-blue",
@@ -335,7 +333,6 @@ export const PRODUCT_DATA = {
       priceNumber: 1000,
       roast: { ja: "深煎り", en: "Dark Roast", es: "Tueste oscuro" },
       // No flavour notes: the dark roast has not been cupped yet (the light roast's notes are not carried over).
-      promotion: { active: true, label: SEASONAL_LABEL },
       saleControl: true, // 販売中 / 売り切れ / COMING SOON switched by staff (server/sale-status.js); on sale by default
       comingSoon: false,
       requiresInventory: true, // = server/catalog.js requiresInventory: "近日公開" until inventory is on
@@ -961,4 +958,12 @@ export const FEATURED_COFFEE = Object.freeze({
   source.hidden = true;
   source.featuredAs = FEATURED_SKU;
   PRODUCT_DATA.enma.unshift(featured);
+}
+// One recommendation only (CEO 2026-11-30, permanent): the featured slot's label (server/featured-coffee.json) is the single label,
+// on the single featured product. No other product carries a recommendation label or ribbon (the earlier seasonal label
+// is abolished for good). A product data change that adds one fails here, so the store and CI refuse it.
+for (const product of Object.values(PRODUCT_DATA).flat()) {
+  if (product && product.promotion !== undefined && product.id !== FEATURED_SKU) {
+    throw new Error(`Only the featured coffee (${FEATURED_SKU}) carries a recommendation label; remove promotion from ${product.id}`);
+  }
 }

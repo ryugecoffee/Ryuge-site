@@ -173,7 +173,7 @@ test("no double counting elsewhere: not initial stock, not a 定期便 bean (nor
   assert.equal(beanOf(PERU), null, "a released bag goes to the dark roast, not to a delivery");
 });
 
-test("store: 禅の深煎り（ペルー） second with 「季節のおすすめ」; Peru light roast sold out; COMING SOON with photo, price, no flavour notes", async () => {
+test("store: 禅の深煎り（ペルー） second, a regular product; Peru light roast sold out; COMING SOON with photo, price, no flavour notes", async () => {
   const { PRODUCT_DATA, FEATURED_COFFEE } = await storefront();
   const listed = PRODUCT_DATA.enma.filter((p) => !p.hidden);
   const byId = Object.fromEntries(listed.map((p) => [p.id, p]));
@@ -181,7 +181,7 @@ test("store: 禅の深煎り（ペルー） second with 「季節のおすすめ
   const zen = listed[1];
   assert.deepEqual([zen.id, zen.title.ja, zen.price, zen.weight, zen.roast.ja, zen.saleControl, zen.comingSoon, zen.isSoldOut, zen.promo],
     [ZEN_PERU, "閻魔　禅の深煎り（ペルー）", "¥1,000", "100g", "深煎り", true, false, false, undefined]);
-  assert.deepEqual(zen.promotion, { active: true, label: { ja: "季節のおすすめ", en: "Seasonal Pick", es: "Recomendación de temporada" } });
+  assert.equal(zen.promotion, undefined, "no recommendation label: only the featured slot has one");
   assert.match(zen.summary.ja, /ペルー アンデスブルー/);
   assert.deepEqual(zen.origin, byId[PERU].origin, "the same green beans");
   assert.equal(zen.flavorNotes, undefined, "the dark roast is not cupped yet: no notes");

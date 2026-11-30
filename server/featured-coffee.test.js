@@ -171,16 +171,15 @@ test("store: Guatemala featured top left; Peru regular without the badge; 禅の
   assert.deepEqual([first.promo, first.isSoldOut, first.comingSoon, first.requiresInventory], [true, false, false, true]);
   for (const key of ["title", "roast", "origin", "process", "flavorNotes", "image", "notice"]) assert.deepEqual(first[key], byId[GUATEMALA][key], key);
   assert.equal(first.roast.ja, "浅煎り");
-  // The slot's label once (and 禅の深煎り（ペルー）'s own 「季節のおすすめ」), each coffee once.
-  assert.deepEqual(listed.filter((p) => p.promotion?.active).map((p) => p.id), [SKU, ZEN_PERU]);
-  assert.deepEqual(listed.filter((p) => p.promotion?.label?.ja === LABEL.ja).map((p) => p.id), [SKU]);
+  // One recommendation, on one coffee (CEO 2026-11-30, permanent), and each coffee once.
+  assert.deepEqual(listed.filter((p) => p.promotion?.active).map((p) => p.id), [SKU]);
   assert.deepEqual([byId[GUATEMALA].hidden, byId[GUATEMALA].featuredAs], [true, SKU]);
   assert.ok(!listed.some((p) => p.id === GUATEMALA), "not shown on the regular shelf too");
-  // 2026-11-30: the Peru light roast is listed sold out; 禅の深煎り（ペルー） is second, with its own 「季節のおすすめ」 label.
+  // 2026-11-30: the Peru light roast is listed sold out; 禅の深煎り（ペルー） is second, a regular product without a label.
   const peru = listed.find((p) => p.id === PERU);
   assert.deepEqual([peru.priceNumber, peru.promo, peru.promotion, peru.isSoldOut, peru.roast.ja], [1500, undefined, undefined, true, "浅煎り"]);
   const zenPeru = listed[1];
-  assert.deepEqual([zenPeru.id, zenPeru.priceNumber, zenPeru.promo, zenPeru.isSoldOut, zenPeru.roast.ja, zenPeru.promotion.label.ja], [ZEN_PERU, 1000, undefined, false, "深煎り", "季節のおすすめ"]);
+  assert.deepEqual([zenPeru.id, zenPeru.priceNumber, zenPeru.promo, zenPeru.isSoldOut, zenPeru.roast.ja, zenPeru.promotion], [ZEN_PERU, 1000, undefined, false, "深煎り", undefined]);
   assert.ok(!listed.some((p) => p.id === ZEN), "禅の深煎り is not listed");
   assert.deepEqual([byId[ZEN].hidden, byId[ZEN].isSoldOut], [true, true], "kept only for past orders' names");
   const amarelo = listed.find((p) => p.id === AMARELO);
