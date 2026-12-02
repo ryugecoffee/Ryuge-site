@@ -49,6 +49,9 @@
 - 端末をなくしたとき：メールのログインリンク（従来どおり、2時間）でログインし、そのパスキーを削除します。
 - 認証対象ドメイン（RP ID）は `coffee.ryuge.biz`。`ryuge.biz/admin` ではパスキーは使えず、`coffee.ryuge.biz/admin` へのリンクを表示します。
 - `SHOP_OWNER_EMAIL` を外す・変える、またはアドレスを `SHOP_STAFF_EMAILS` から外すと、パスキーのログインは即座に無効になります。
+  ただしパスキーの記録は残るため、同じアドレスを戻すと以前のパスキーも再び使えます。端末を手放した場合は、パスキー自体を削除してください。
+- CEO 宛てのログインリンクは、パスキーを登録できるよう `coffee.ryuge.biz` で開きます（スタッフ宛ては従来どおり `SITE_URL`）。
+- ログイン・登録の一時記録（`shopPasskeyChallenges`）は使用時に削除されます。使われずに残ったものの掃除には、Firestore の TTL ポリシーを `expiresAt` に設定することを推奨します（無料、任意）。
 
 ## 5. 管理画面（`/admin`、従来の `/admin/shipping`・`/admin/subscription-shipping` も同じ画面）
 

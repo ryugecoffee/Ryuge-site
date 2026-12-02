@@ -33,7 +33,8 @@ function poolNear(plain, w) {
 const WEIGHT_RE = /(\d+(?:\.\d+)?)\s*(kg|キロ|g|グラム)/gi;
 
 function normalize(text) {
-  return String(text || "").normalize("NFKC").replace(/[，、]/g, "、").replace(/\s+/g, " ").trim();
+  // 1,000g / 10,250g: a comma between thousands is part of the number (never read as two weights).
+  return String(text || "").normalize("NFKC").replace(/(\d),(?=\d{3}(?!\d))/g, "$1").replace(/[，、]/g, "、").replace(/\s+/g, " ").trim();
 }
 
 function findBeans(text) {
@@ -50,7 +51,9 @@ function weights(text) {
   const out = [];
   for (const m of text.matchAll(WEIGHT_RE)) {
     const unit = m[2].toLowerCase();
-    const value = Number(m[1]) * (unit === "kg" || unit === "キロ" ? 1000 : 1);
+    const raw = Number(m[1]) * (unit === "kg" || unit === "キロ" ? 1000 : 1);
+    // 1.1 kg is 1100 g (not 1100.0000000000002); a fraction of a gram stays refused.
+    const value = Math.abs(raw - Math.round(raw)) < 1e-6 ? Math.round(raw) : raw;
     out.push({ value, index: m.index, end: m.index + m[0].length, integer: Number.isSafeInteger(value) });
   }
   return out;

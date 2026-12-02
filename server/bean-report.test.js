@@ -92,3 +92,10 @@ test("registry: every alias names one bean; every product of a bean is in the ca
   assert.deepEqual(packable("ethiopia-jimma", "enma-jimma"), { sku: "enma-jimma", contentG: 100 });
   assert.equal(packable("ethiopia-jimma", "enma-karamo"), null, "only a bean's own products");
 });
+
+test("review fixes: thousands separators and exact kilograms are read as one weight", () => {
+  const r = read("ケケスケス 10,250g焙煎して9,225g 全量オンライン用");
+  assert.deepEqual([r.status, r.plan.greenG, r.plan.roastedG, r.plan.onlineG], ["OK", 10250, 9225, 9225]);
+  const k = read("ジンマ 1.1kg焙煎して920g 全量店舗用");
+  assert.deepEqual([k.status, k.plan.greenG], ["OK", 1100]);
+});
