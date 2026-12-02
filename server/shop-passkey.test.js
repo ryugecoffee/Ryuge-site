@@ -107,7 +107,11 @@ test("config: the owner must be a listed staff member; relying party coffee.ryug
   assert.equal(c.ownerKey, sha(OWNER));
   assert.deepEqual(c.passkey, { rpId: "coffee.ryuge.biz", origins: ["https://coffee.ryuge.biz"] });
   assert.equal(auth.ownerConfigFrom({ ...ENV, SHOP_OWNER_EMAIL: "other@example.com" }).ownerKey, null);
-  assert.equal(auth.ownerConfigFrom({ ...ENV, SHOP_OWNER_EMAIL: "" }).ownerKey, null);
+  assert.equal(auth.ownerConfigFrom({ ...ENV, SHOP_OWNER_EMAIL: "" }).ownerKey, null, "the default owner is not listed here");
+  // Unset: the shop's contact address is the owner, only when it is a listed staff address.
+  const shop = "ryugecoffee@gmail.com";
+  assert.equal(auth.ownerConfigFrom({ ...ENV, SHOP_OWNER_EMAIL: undefined, SHOP_STAFF_EMAILS: `${shop},${STAFF}` }).ownerKey, sha(shop));
+  assert.equal(auth.ownerConfigFrom({ ...ENV, SHOP_OWNER_EMAIL: undefined, SHOP_STAFF_EMAILS: STAFF }).ownerKey, null);
   // An http origin other than localhost is never accepted.
   assert.deepEqual(auth.ownerConfigFrom({ ...ENV, PASSKEY_ORIGINS: "http://evil.example,https://coffee.ryuge.biz" }).passkey.origins, ["https://coffee.ryuge.biz"]);
 });

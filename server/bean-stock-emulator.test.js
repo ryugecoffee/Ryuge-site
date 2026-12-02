@@ -104,8 +104,8 @@ test("Factory beans.report through the signed API: off by default, recorded once
     return api.process({ db, stripe: null, env: e, rawBody: raw, timestamp: ts, signature: api.signatureFor(secret, ts, raw), now: NOW });
   };
   const text = "カラモを400g焙煎して330gになった。全量店舗用";
-  await assert.rejects(call({ op: "beans.report", text, requestId: crypto.randomUUID() }), /BEAN_OPS_DISABLED/);
-  const on = { ...env, FACTORY_BEAN_OPS_ENABLED: "true" };
+  await assert.rejects(call({ op: "beans.report", text, requestId: crypto.randomUUID() }, { ...env, FACTORY_BEAN_OPS_ENABLED: "false" }), /BEAN_OPS_DISABLED/);
+  const on = env; // on by default
   const before = await stock("ethiopia-karamo");
   const requestId = crypto.randomUUID();
   const first = await call({ op: "beans.report", text, requestId }, on);

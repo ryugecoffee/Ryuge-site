@@ -4,7 +4,7 @@
 //  1. The admin page (behind the staff sign-in): every staff member may read; changes are the owner's (CEO) only.
 //  2. Factory (ChatGPT) through the signed Factory API (server/factory-refund-api.js): beans.status (read) and
 //     beans.report (a report in plain Japanese: 焙煎・店舗使用・試飲・廃棄). beans.report is a routine record and needs no
-//     approval card: the Factory signature, the one-time nonce, its own switch FACTORY_BEAN_OPS_ENABLED, a request id
+//     approval card: the Factory signature, the one-time nonce, its own kill switch FACTORY_BEAN_OPS_ENABLED=false, a request id
 //     (sent again: the first answer), the duplicate check, the parser's refusals and every stock check stand in its place.
 //     It can never touch bags on sale, prices, sale status, orders, payments or 定期便: only beanStock grams, a roast
 //     record and the ledger. Anything unclear (unknown or ambiguous bean, missing weight or allocation, implausible loss,
@@ -17,7 +17,9 @@ const FACTORY_ACTOR = (env) => `factory-chatgpt:${env.FACTORY_CEO_USER_ID}`;
 const FACTORY_CHANNEL = "factory-chatgpt";
 const FACTORY_MAX_AGE_DAYS = 14;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const beanOpsEnabled = (env) => env.FACTORY_BEAN_OPS_ENABLED === "true";
+// On unless FACTORY_BEAN_OPS_ENABLED=false (the kill switch): enabled by the CEO's approval of the pull request that adds it,
+// so no separate setting is needed. The Factory API itself stays off unless its own settings are on.
+const beanOpsEnabled = (env) => env.FACTORY_BEAN_OPS_ENABLED !== "false";
 
 // ---- Factory ------------------------------------------------------------------------------------------------------
 async function factoryStatus(db, { now = Date.now() } = {}) {
