@@ -82,8 +82,8 @@ test("pack: online grams become bags on sale, audited like every stock_in; held 
 
 test("a correction moves only the difference and keeps the history; voiding gives everything back", { skip }, async () => {
   await beans.green(db, { beanId: "ethiopia-karamo", kind: "count", grams: 2000 }, { ...CH, requestId: rid(), now: NOW });
-  const r = await beans.recordRoast(db, { beanId: "ethiopia-karamo", date: "2026-12-01", greenG: 500, roastedG: 420, storeG: 420, onlineG: 0 }, { ...CH, requestId: rid(), now: NOW });
-  await beans.correctRoast(db, { roastId: r.roastId, date: "2026-12-01", greenG: 500, roastedG: 410, storeG: 210, onlineG: 200, reason: "計量ミス" }, { ...CH, requestId: rid(), now: NOW });
+  const r = await beans.recordRoast(db, { beanId: "ethiopia-karamo", date: "2026-12-02", greenG: 500, roastedG: 420, storeG: 420, onlineG: 0 }, { ...CH, requestId: rid(), now: NOW });
+  await beans.correctRoast(db, { roastId: r.roastId, date: "2026-12-02", greenG: 500, roastedG: 410, storeG: 210, onlineG: 200, reason: "計量ミス" }, { ...CH, requestId: rid(), now: NOW });
   assert.deepEqual(await stock("ethiopia-karamo"), { greenG: 1500, storeG: 210, onlineG: 200 });
   const log = (await db.collection("roastLogs").doc(r.roastId).get()).data();
   assert.deepEqual([log.roastedG, log.lossRatePct, log.revisions.length, log.revisions[0].before.roastedG], [410, 18, 1, 420]);
@@ -129,14 +129,80 @@ test("Factory beans.report through the signed API: off by default, recorded once
 
 test("review fixes: voiding a roast recorded before the count gives back no green; a confirmed duplicate stays detected", { skip }, async () => {
   const kenya = "kenya-kirinyaga-markia";
-  const first = await beans.recordRoast(db, { beanId: kenya, date: "2026-12-01", greenG: 300, roastedG: 250, storeG: 250, onlineG: 0 }, { ...CH, requestId: rid(), now: NOW });
+  const first = await beans.recordRoast(db, { beanId: kenya, date: "2026-12-02", greenG: 300, roastedG: 250, storeG: 250, onlineG: 0 }, { ...CH, requestId: rid(), now: NOW });
   await beans.green(db, { beanId: kenya, kind: "count", grams: 1000 }, { ...CH, requestId: rid(), now: NOW });
-  const second = await beans.recordRoast(db, { beanId: kenya, date: "2026-12-01", greenG: 300, roastedG: 250, storeG: 250, onlineG: 0 },
+  const second = await beans.recordRoast(db, { beanId: kenya, date: "2026-12-02", greenG: 300, roastedG: 250, storeG: 250, onlineG: 0 },
     { ...CH, requestId: rid(), now: NOW, confirmDuplicate: true });
   assert.deepEqual(await stock(kenya), { greenG: 700, storeG: 500, onlineG: 0 });
   await beans.correctRoast(db, { roastId: first.roastId, void: true, reason: "テスト" }, { ...CH, requestId: rid(), now: NOW });
   assert.deepEqual(await stock(kenya), { greenG: 700, storeG: 250, onlineG: 0 }, "the uncounted roast's green was never taken off");
-  await assert.rejects(beans.recordRoast(db, { beanId: kenya, date: "2026-12-01", greenG: 300, roastedG: 250, storeG: 250, onlineG: 0 },
+  await assert.rejects(beans.recordRoast(db, { beanId: kenya, date: "2026-12-02", greenG: 300, roastedG: 250, storeG: 250, onlineG: 0 },
     { ...CH, requestId: rid(), now: NOW }), /DUPLICATE_SUSPECTED/, "the second roast still holds the key");
   assert.ok(second.roastId);
+});
+
+test("item 4: two legitimate roasts of the same weights the same day — 「2回目」 records the second; resending it never adds a third", { skip }, async () => {
+  const bean = "panama-talamancas-geisha";
+  const input = { beanId: bean, date: "2026-12-02", greenG: 250, roastedG: 210, storeG: 210, onlineG: 0 };
+  await beans.recordRoast(db, input, { ...CH, requestId: rid(), now: NOW });
+  await assert.rejects(beans.recordRoast(db, input, { ...CH, requestId: rid(), now: NOW }), (e) => e.code === "DUPLICATE_SUSPECTED" && e.detail.hint === "BATCH_NUMBER");
+  const second = await beans.recordRoast(db, { ...input, batch: 2 }, { ...CH, requestId: rid(), now: NOW });
+  assert.equal(second.applied, true);
+  await assert.rejects(beans.recordRoast(db, { ...input, batch: 2 }, { ...CH, requestId: rid(), now: NOW }), /DUPLICATE_SUSPECTED/, "a resent 「2回目」 with a new id");
+  const third = await beans.recordRoast(db, { ...input, batch: 3 }, { ...CH, requestId: rid(), now: NOW });
+  assert.equal(third.applied, true);
+  assert.equal((await stock(bean)).storeG, 630);
+  // Usage: two 15 g tastings within 30 minutes.
+  await beans.recordUsage(db, { beanId: bean, date: "2026-12-02", kind: "tasting", grams: 15 }, { ...CH, requestId: rid(), now: NOW });
+  await assert.rejects(beans.recordUsage(db, { beanId: bean, date: "2026-12-02", kind: "tasting", grams: 15 }, { ...CH, requestId: rid(), now: NOW + 60000 }), /DUPLICATE_SUSPECTED/);
+  await beans.recordUsage(db, { beanId: bean, date: "2026-12-02", kind: "tasting", grams: 15, batch: 2 }, { ...CH, requestId: rid(), now: NOW + 60000 });
+  await assert.rejects(beans.recordUsage(db, { beanId: bean, date: "2026-12-02", kind: "tasting", grams: 15, batch: 2 }, { ...CH, requestId: rid(), now: NOW + 120000 }), /DUPLICATE_SUSPECTED/);
+  assert.equal((await stock(bean)).storeG, 600);
+});
+
+test("item 5: the first count and roasts around it — never taken off twice, never guessed", { skip }, async () => {
+  const bean = "colombia-kindiio";
+  const day = (d) => Date.parse(`2026-12-0${d}T05:00:00Z`);
+  // 12/1: roast before any count → green unknown, nothing taken off.
+  const r1 = await beans.recordRoast(db, { beanId: bean, date: "2026-12-01", greenG: 300, roastedG: 250, storeG: 250, onlineG: 0 }, { ...CH, requestId: rid(), now: day(1) });
+  assert.deepEqual(r1.warnings, ["GREEN_NOT_COUNTED"]);
+  assert.equal((await stock(bean)).greenG, null);
+  // 12/3: first count, 2,000 g (after the 12/1 and 12/2 roasts physically happened).
+  await beans.green(db, { beanId: bean, kind: "count", grams: 2000, date: "2026-12-03" }, { ...CH, requestId: rid(), now: day(3) });
+  // The 12/2 roast reported late (after the count): the count already holds it → no green taken off.
+  const late = await beans.recordRoast(db, { beanId: bean, date: "2026-12-02", greenG: 400, roastedG: 330, storeG: 330, onlineG: 0 }, { ...CH, requestId: rid(), now: day(3) });
+  assert.deepEqual(late.warnings, ["ROAST_BEFORE_COUNT"]);
+  assert.equal((await stock(bean)).greenG, 2000);
+  // 12/3 roast after the count: taken off once.
+  const r3 = await beans.recordRoast(db, { beanId: bean, date: "2026-12-03", greenG: 500, roastedG: 420, storeG: 420, onlineG: 0 }, { ...CH, requestId: rid(), now: day(3) + 1000 });
+  assert.equal((await stock(bean)).greenG, 1500);
+  // Voiding the uncounted 12/1 roast and the late 12/2 roast: green does not move.
+  await beans.correctRoast(db, { roastId: r1.roastId, void: true, reason: "テスト" }, { ...CH, requestId: rid(), now: day(4) });
+  await beans.correctRoast(db, { roastId: late.roastId, void: true, reason: "テスト" }, { ...CH, requestId: rid(), now: day(4) });
+  assert.equal((await stock(bean)).greenG, 1500);
+  // A recount on 12/4, then voiding the 12/3 roast (recorded before that count): the count is the truth, green stays.
+  await beans.green(db, { beanId: bean, kind: "count", grams: 1480, date: "2026-12-04" }, { ...CH, requestId: rid(), now: day(4) + 1000 });
+  await beans.correctRoast(db, { roastId: r3.roastId, void: true, reason: "テスト" }, { ...CH, requestId: rid(), now: day(4) + 2000 });
+  assert.equal((await stock(bean)).greenG, 1480);
+});
+
+test("item 9: the approved 2026-12-02 Jimma record — once, on any number of starts; skipped if already reported; never the bags on sale", { skip }, async () => {
+  const approved = require("./approved-bean-records");
+  for (const c of [beans.STOCK, beans.ROASTS, beans.LEDGER, beans.OPS, beans.DUP_KEYS]) await db.recursiveDelete(db.collection(c));
+  await db.collection("inventory").doc("enma-jimma").set({ ready: 9, held: 1, sold: 20 });
+  const runs = await Promise.all([1, 2, 3].map(() => approved.applyApprovedRoasts(db, { now: NOW })));
+  assert.equal(runs.flat().filter((r) => r.applied).length, 1);
+  assert.deepEqual(await stock("ethiopia-jimma"), { greenG: null, storeG: 200, onlineG: 0 });
+  const later = await approved.applyApprovedRoasts(db, { now: NOW + 86400000 });
+  assert.deepEqual(later.map((r) => r.applied), [false]);
+  const inv = (await db.collection("inventory").doc("enma-jimma").get()).data();
+  assert.deepEqual([inv.ready, inv.held, inv.sold], [9, 1, 20], "online bags untouched");
+  const roast = (await db.collection("roastLogs").where("channel", "==", "approved-record").get()).docs.map((d) => d.data());
+  assert.deepEqual(roast.map((r) => [r.date, r.greenG, r.roastedG, r.lossG, r.lossRatePct, r.storeG, r.onlineG]), [["2026-12-02", 240, 200, 40, 16.67, 200, 0]]);
+  // Reported by ChatGPT first (fresh ledger): the approved record then skips as already recorded.
+  for (const c of [beans.STOCK, beans.ROASTS, beans.LEDGER, beans.OPS, beans.DUP_KEYS]) await db.recursiveDelete(db.collection(c));
+  await beans.recordRoast(db, { beanId: "ethiopia-jimma", date: "2026-12-02", greenG: 240, roastedG: 200, storeG: 200, onlineG: 0 },
+    { actor: "factory-chatgpt:00000000-0000-4000-8000-000000000001", channel: "factory-chatgpt", requestId: rid(), now: NOW });
+  assert.deepEqual((await approved.applyApprovedRoasts(db, { now: NOW })).map((r) => r.reason), ["ALREADY_RECORDED"]);
+  assert.equal((await stock("ethiopia-jimma")).storeG, 200);
 });

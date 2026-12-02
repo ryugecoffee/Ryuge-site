@@ -99,3 +99,11 @@ test("review fixes: thousands separators and exact kilograms are read as one wei
   const k = read("ジンマ 1.1kg焙煎して920g 全量店舗用");
   assert.deepEqual([k.status, k.plan.greenG], ["OK", 1100]);
 });
+
+test("repeats of the same weights the same day: numbered 「2回目」 is read; 「もう1回」 without a number is asked back", () => {
+  const two = read("ジンマを240g焙煎して200gになった。2回目、全量店舗用");
+  assert.deepEqual([two.status, two.plan.batch, two.plan.greenG, two.plan.roastedG], ["OK", 2, 240, 200]);
+  assert.equal(read("ジンマを240g焙煎して200gになった。全量店舗用").plan.batch, undefined);
+  assert.ok(read("もう1回 ジンマを240g焙煎して200g 全量店舗用").reasons.includes("NEEDS_BATCH_NUMBER"));
+  assert.equal(read("ジンマ 15g 試飲 2回目").plan.batch, 2);
+});

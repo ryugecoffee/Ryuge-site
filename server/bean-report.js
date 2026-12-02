@@ -11,6 +11,8 @@
 //   NEEDS_ALLOCATION                  a roast must say where it goes (全量店舗用 / 全量オンライン用 / 店舗用◯g・オンライン用◯g)
 //   UNSUPPORTED                       transfers, packing, green-bean arrivals and corrections are done on the admin page
 //   INVALID_DATE                      a date that cannot be read
+//   NEEDS_BATCH_NUMBER                「もう1回」「追加で」 without a number: a second roast or use of the same weights the same day
+//                                     is written 「2回目」, so that resending the same report can never record it twice
 // The plan is then checked again by server/bean-stock.js (loss rate, allocation, stock, duplicates) when it is applied.
 const { aliasIndex, BEANS } = require("./bean-registry");
 const { jstDay, addDays } = require("./bean-stock");
@@ -123,10 +125,15 @@ function interpret(rawText, { now = Date.now() } = {}) {
   if (beans.length === 0) reasons.push("UNKNOWN_BEAN");
   if (beans.length > 1) reasons.push("AMBIGUOUS_BEAN");
   const date = dateOf(text, now);
+  // 「2回目」「3バッチ目」: a legitimate repeat with the same weights the same day (server/bean-stock.js allowRepeat).
+  const numbered = /(\d{1,2})\s*(回目|バッチ目|釜目|ロット目|本目)/.exec(text);
+  const batch = numbered ? Number(numbered[1]) : null;
+  if (batch !== null && (batch < 1 || batch > 20)) reasons.push("NEEDS_BATCH_NUMBER");
+  if (batch === null && /(もう\s*(1|一)\s*回|追加で|再度|同じく|おかわり)/.test(text)) reasons.push("NEEDS_BATCH_NUMBER");
   if (!date) reasons.push("INVALID_DATE");
   const roasting = /焙煎|ロースト|焼いた|煎った/.test(text);
   const kind = usageKind(text.replace(/焙煎.*?(になった|になりました|に)/, ""));
-  const list = weights(withoutDates(text));
+  const list = weights(withoutDates(text).replace(/(\d{1,2})\s*(回目|バッチ目|釜目|ロット目|本目)/g, " "));
   if (list.some((w) => !w.integer || w.value <= 0)) reasons.push("NEEDS_WEIGHTS");
   const partial = { beanId: beans.length === 1 ? beans[0] : null, beanName: beans.length === 1 ? BEANS[beans[0]].name : null, date };
   if (!roasting && !kind) return { status: "NEEDS_CONFIRMATION", reasons: [...reasons, "UNKNOWN_ACTION"], partial };
@@ -134,21 +141,22 @@ function interpret(rawText, { now = Date.now() } = {}) {
 
   if (roasting) {
     // Weights written next to 店舗/オンライン are the allocation; the other two are green then roasted, in that order.
-    const plain = withoutDates(text);
+    const plain = withoutDates(text).replace(/(\d{1,2})\s*(回目|バッチ目|釜目|ロット目|本目)/g, " ");
     const core = list.filter((w) => !poolNear(plain, w));
     if (core.length !== 2) return { status: "NEEDS_CONFIRMATION", reasons: [...reasons, "NEEDS_WEIGHTS"], partial };
     const [greenG, roastedG] = [core[0].value, core[1].value];
     const alloc = allocation(plain, list.filter((w) => !core.includes(w)), roastedG);
     if (!alloc) return { status: "NEEDS_CONFIRMATION", reasons: [...reasons, "NEEDS_ALLOCATION"], partial: { ...partial, greenG, roastedG } };
     if (reasons.length) return { status: "NEEDS_CONFIRMATION", reasons, partial: { ...partial, greenG, roastedG, storeG: alloc.storeG, onlineG: alloc.onlineG } };
-    return { status: "OK", action: "roast", plan: { beanId: beans[0], beanName: BEANS[beans[0]].name, date, greenG, roastedG, storeG: alloc.storeG, onlineG: alloc.onlineG } };
+    return { status: "OK", action: "roast", plan: { beanId: beans[0], beanName: BEANS[beans[0]].name, date, greenG, roastedG, storeG: alloc.storeG, onlineG: alloc.onlineG,
+      ...(batch ? { batch } : {}) } };
   }
 
   // Shop usage: brew, tasting or waste, from the shop's roasted beans only. A usage that names the online stock is refused.
   if (ONLINE_WORDS.test(text)) return { status: "NEEDS_CONFIRMATION", reasons: [...reasons, "ONLINE_POOL_NOT_ALLOWED"], partial };
   if (list.length !== 1) return { status: "NEEDS_CONFIRMATION", reasons: [...reasons, "NEEDS_WEIGHTS"], partial };
   if (reasons.length) return { status: "NEEDS_CONFIRMATION", reasons, partial: { ...partial, kind, grams: list[0].value } };
-  return { status: "OK", action: "usage", plan: { beanId: beans[0], beanName: BEANS[beans[0]].name, date, kind, grams: list[0].value, pool: "store" } };
+  return { status: "OK", action: "usage", plan: { beanId: beans[0], beanName: BEANS[beans[0]].name, date, kind, grams: list[0].value, pool: "store", ...(batch ? { batch } : {}) } };
 }
 
 module.exports = { interpret, normalize, MAX_TEXT };

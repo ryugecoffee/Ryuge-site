@@ -78,7 +78,7 @@ async function registrationOptions({ db, config, staff, now }) {
   return { challengeId, options };
 }
 
-async function registerPasskey({ db, config, staff, challengeId, response, name, now }) {
+async function registerPasskey({ db, config, staff, challengeId, response, name, now, sendMail = null, log = console }) {
   ownerOnly(staff);
   if (staff.kind !== "email" || now - staff.sessionCreatedAt > REAUTH_WINDOW_MS) fail("REAUTH_REQUIRED", 403);
   const c = await takeChallenge(db, challengeId, "register", now);
@@ -95,12 +95,33 @@ async function registerPasskey({ db, config, staff, challengeId, response, name,
     transports: Array.isArray(credential.transports) ? credential.transports.slice(0, 6) : [], staffKey: staff.staffKey, name: label(name),
     deviceType: credentialDeviceType || null, backedUp: credentialBackedUp === true, createdAt: new Date(now), lastUsedAt: null })
     .catch(() => fail("PASSKEY_ALREADY_REGISTERED", 409));
+  // The owner is told by mail of every new passkey (someone with access to the mailbox could otherwise add one unseen).
+  if (sendMail && config.ownerEmail) {
+    const at = new Date(now).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" });
+    await sendMail({ to: config.ownerEmail, subject: "【龍華珈琲】管理画面に新しいパスキーが登録されました",
+      text: [`管理画面に新しいパスキー（${label(name)}）が登録されました（${at}）。`, "",
+        "お心当たりがない場合は、メールのログインリンクで管理画面にログインし、「認証・設定」でそのパスキーを削除し、",
+        "「ほかの端末をすべてログアウト」を押してください。"].join("\n") })
+      .catch((error) => log.error("Passkey notice mail failed:", String(error?.message || "").slice(0, 80)));
+  }
   return { registered: true, passkey: { id: id.slice(0, 16), name: label(name) } };
 }
 
 // ---- Sign-in (no session yet) -------------------------------------------------------------------------------------
+// Expired sign-in records are removed as sign-ins happen (a few at a time, one indexed range query): no TTL policy or
+// scheduler is needed, and nothing is kept past its use.
+async function sweepExpired(db, now) {
+  for (const name of [CHALLENGES, "shopStaffLogins"]) {
+    try {
+      const old = (await db.collection(name).where("expiresAt", "<", new Date(now)).limit(20).get()).docs;
+      await Promise.all(old.map((d) => d.ref.delete()));
+    } catch { /* best effort: never blocks a sign-in */ }
+  }
+}
+
 async function loginOptions({ db, config, now }) {
   if (!config.ownerKey) fail("PASSKEY_DISABLED", 404);
+  await sweepExpired(db, now);
   const options = await generateAuthenticationOptions({ rpID: config.passkey.rpId, userVerification: "required", allowCredentials: [] });
   const challengeId = await putChallenge(db, { purpose: "login", challenge: options.challenge }, now);
   return { challengeId, options };
