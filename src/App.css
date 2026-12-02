@@ -4891,3 +4891,58 @@ html[lang="es"] .story-body {
     white-space: pre-line;
   }
 }
+
+/* 管理画面 (2026-12-02): the same dark design, larger text for daily use on a phone and a computer. */
+.adm { gap: 16px; }
+.adm .subm-text { font-size: 1rem; color: rgba(255, 255, 255, 0.86); }
+.adm .subm-note { font-size: 0.88rem; color: rgba(255, 255, 255, 0.66); }
+.adm .subm-label, .adm .subm-field legend { font-size: 0.86rem; color: rgba(255, 255, 255, 0.72); }
+.adm .subm-card h2 { font-size: 1.15rem; }
+.adm .subm-facts div { font-size: 0.92rem; }
+.adm input, .adm select, .adm textarea { font-size: 16px; } /* 16px: no zoom on iPhone */
+.adm-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.adm-top h1 { margin: 0; }
+.adm-tabs { display: flex; gap: 6px; overflow-x: auto; padding: 6px 0 4px; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+.adm-tab { flex: none; min-height: 42px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.2); background: transparent;
+  color: rgba(255, 255, 255, 0.82); font: inherit; font-size: 0.92rem; cursor: pointer; white-space: nowrap; }
+.adm-tab.active { background: #f4efe6; color: #15120f; border-color: #f4efe6; }
+.adm-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; align-items: end; }
+.adm-grid .adm-wide { grid-column: 1 / -1; }
+.adm-form { display: flex; flex-direction: column; gap: 12px; }
+.adm-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.adm-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.adm .subm-choice { font-size: 0.92rem; }
+.adm-figures strong { color: #f4efe6; font-weight: 500; }
+.adm-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.adm-stat { display: flex; flex-direction: column; gap: 6px; padding: 14px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.03); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.adm-stat span { font-size: 0.84rem; color: rgba(255, 255, 255, 0.66); }
+.adm-stat strong { font-size: 1.6rem; font-weight: 500; color: #f4efe6; }
+.adm-stat em { font-style: normal; font-size: 0.85rem; margin-left: 3px; color: rgba(255, 255, 255, 0.6); }
+.adm-rows { margin: 0; padding: 0; list-style: none; }
+.adm-rows li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.98rem; color: rgba(255, 255, 255, 0.88); }
+.adm-rows strong { font-weight: 500; color: #f4efe6; white-space: nowrap; }
+.adm-rows small { font-size: 0.8rem; color: rgba(255, 255, 255, 0.55); }
+.adm-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.adm-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+.adm-table th, .adm-table td { padding: 10px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); text-align: right; white-space: nowrap; color: rgba(255, 255, 255, 0.86); }
+.adm-table th[scope="row"], .adm-table thead th:first-child { text-align: left; white-space: normal; min-width: 9em; }
+.adm-table thead th { font-weight: 500; font-size: 0.82rem; color: rgba(255, 255, 255, 0.6); }
+.adm-table small { font-size: 0.76rem; color: rgba(255, 255, 255, 0.5); }
+.adm-table td strong { color: #f4efe6; font-weight: 600; }
+.adm-muted { opacity: 0.6; }
+.adm-voided { opacity: 0.55; }
+.adm-history summary { cursor: pointer; font-size: 0.9rem; color: rgba(255, 255, 255, 0.75); padding: 6px 0; }
+.adm-history ul { margin: 6px 0 0; padding-left: 1.2em; font-size: 0.88rem; line-height: 1.7; color: rgba(255, 255, 255, 0.75); }
+.adm-ledger { margin: 0; padding: 0; list-style: none; }
+.adm-ledger li { display: flex; flex-direction: column; gap: 4px; padding: 12px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.adm-ledger .ship-head span { font-size: 0.82rem; color: rgba(255, 255, 255, 0.55); }
+.adm textarea { width: 100%; }
+@media (max-width: 560px) {
+  .adm-three { grid-template-columns: 1fr; }
+  .adm-two { grid-template-columns: 1fr; }
+  .adm .subm-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .adm .subm-choices.adm-three, .adm .subm-choices.adm-two { grid-template-columns: 1fr; }
+  .adm-table { font-size: 0.86rem; }
+}

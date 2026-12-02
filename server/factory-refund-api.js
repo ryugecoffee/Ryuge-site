@@ -16,6 +16,7 @@ const crypto = require("node:crypto");
 const refunds = require("./refunds");
 const subscriptionRead = require("./factory-subscription-read");
 const storeOps = require("./factory-store-ops");
+const beanOps = require("./bean-ops");
 const { createRateLimiter, clientKey } = require("./rate-limit");
 
 const PATH = "/internal/factory/order-refund";
@@ -35,6 +36,12 @@ const SUBSCRIPTION_OPS = new Set(["subscriptions.list", "subscriptions.get", "su
 // inventory.status (2026-11-23): the stock and its reconciliation, read only, in the same reading group.
 const STORE_READ_OPS = new Set(["store.overview", "fulfillment.list", "inventory.status"]);
 const STORE_SHIP_OPS = new Set(["fulfillment.prepare", "fulfillment.ship"]);
+// 豆の在庫台帳 (server/bean-ops.js, 2026-12-02): beans.status reads, behind FACTORY_STORE_READ_ENABLED like inventory.status;
+// beans.report records a routine roast or shop usage from the CEO's words, behind its own switch FACTORY_BEAN_OPS_ENABLED.
+// beans.report takes no approval record by design (a daily record; see server/bean-ops.js for what stands in its place):
+// it cannot change bags on sale, prices, orders, payments or 定期便.
+const BEAN_READ_OPS = new Set(["beans.status"]);
+const BEAN_WRITE_OPS = new Set(["beans.report"]);
 const refundOpsEnabled = (env) => env.FACTORY_REFUND_OPS_ENABLED === "true";
 // factory.features (2026-11-23): which of the switches above are on, as booleans only, so Factory's list of what it
 // can do (ChatGPT factory_capabilities, Jennifer) shows what will really answer. It reads no order, contract or
@@ -42,7 +49,7 @@ const refundOpsEnabled = (env) => env.FACTORY_REFUND_OPS_ENABLED === "true";
 const FEATURE_OPS = new Set(["factory.features"]);
 const features = (env) => ({
   storeRead: storeOps.readEnabled(env), subscriptionRead: subscriptionRead.readEnabled(env), storeShip: storeOps.shipEnabled(env),
-  refundOps: refundOpsEnabled(env), inventory: env.INVENTORY_ENABLED === "true",
+  refundOps: refundOpsEnabled(env), inventory: env.INVENTORY_ENABLED === "true", beanReport: beanOps.beanOpsEnabled(env),
 });
 
 function enabled(env) {
@@ -82,6 +89,8 @@ const FIELDS = {
   "fulfillment.prepare": ["nonce", "op", "target", "skus", "approval"],
   "fulfillment.ship": ["nonce", "op", "target", "method", "trackingNumber", "approval"],
   "factory.features": ["nonce", "op"],
+  "beans.status": ["nonce", "op"],
+  "beans.report": ["nonce", "op", "text", "requestId", "dryRun"],
 };
 
 function parse(rawBody) {
@@ -163,8 +172,10 @@ async function process_({ db, stripe, env, rawBody, timestamp, signature, now, s
     // Booleans only (see FEATURE_OPS): no switch of its own.
   } else if (SUBSCRIPTION_OPS.has(body.op)) {
     if (!subscriptionRead.readEnabled(env)) deny("SUBSCRIPTION_READ_DISABLED");
-  } else if (STORE_READ_OPS.has(body.op)) {
+  } else if (STORE_READ_OPS.has(body.op) || BEAN_READ_OPS.has(body.op)) {
     if (!storeOps.readEnabled(env)) deny("STORE_READ_DISABLED");
+  } else if (BEAN_WRITE_OPS.has(body.op)) {
+    if (!beanOps.beanOpsEnabled(env)) deny("BEAN_OPS_DISABLED");
   } else if (STORE_SHIP_OPS.has(body.op)) {
     if (!storeOps.shipEnabled(env)) deny("STORE_SHIP_DISABLED");
     verifyCeoApproval(body.approval, env, now);
@@ -212,6 +223,8 @@ async function process_({ db, stripe, env, rawBody, timestamp, signature, now, s
     case "fulfillment.ship":
       return storeOps.ship(db, { target: body.target, method: body.method, trackingNumber: body.trackingNumber, approval: body.approval },
         { actor: "factory-ceo:" + env.FACTORY_CEO_USER_ID, now, sendMail, log, onMailFailed });
+    case "beans.status": return beanOps.factoryStatus(db, { now });
+    case "beans.report": return beanOps.factoryReport(db, { text: body.text, requestId: body.requestId, dryRun: body.dryRun }, { env, now });
     default: return deny("INVALID_OPERATION");
   }
 }
@@ -219,7 +232,7 @@ async function process_({ db, stripe, env, rawBody, timestamp, signature, now, s
 const STATUS = {
   INVALID_FACTORY_SIGNATURE: 401, REFUND_OPS_DISABLED: 403, CEO_APPROVAL_REQUIRED: 403, CEO_APPROVAL_EXPIRED: 403, REPLAYED_REQUEST: 409,
   BODY_TOO_LARGE: 413, INVALID_JSON: 400, INVALID_FIELDS: 400, INVALID_OPERATION: 400, NONCE_REQUIRED: 400, INVALID_QUERY: 400,
-  SUBSCRIPTION_READ_DISABLED: 403, STORE_READ_DISABLED: 403, STORE_SHIP_DISABLED: 403, CEO_VIEW_REQUIRED: 403, CEO_VIEW_EXPIRED: 403, UNKNOWN_SUBSCRIPTION: 404, AMBIGUOUS_SUBSCRIPTION: 409, INVALID_RANGE: 400,
+  SUBSCRIPTION_READ_DISABLED: 403, STORE_READ_DISABLED: 403, BEAN_OPS_DISABLED: 403, STORE_SHIP_DISABLED: 403, CEO_VIEW_REQUIRED: 403, CEO_VIEW_EXPIRED: 403, UNKNOWN_SUBSCRIPTION: 404, AMBIGUOUS_SUBSCRIPTION: 409, INVALID_RANGE: 400,
 };
 const REFUND_CONFLICTS = ["PLAN_CHANGED", "EXCEEDS_REMAINING_QUANTITY", "SHIPPING_ALREADY_REFUNDED", "ALREADY_FULLY_REFUNDED",
   "EXTERNAL_REFUNDS_PRESENT", "EXCEEDS_STRIPE_REFUNDABLE", "EXCEEDS_ORDER_TOTAL", "REFUND_ID_CONFLICT"];
@@ -244,6 +257,7 @@ function createHandler({ getDb, getStripe, env = process.env, limiter = createRa
       if (error instanceof storeOps.StoreOpsError || error?.constructor?.name === "OrderFulfillmentError" || error?.constructor?.name === "FulfillmentError") {
         return res.status(error.status || 400).json({ error: error.code, detail: error.detail ?? null });
       }
+      if (error instanceof require("./bean-stock").BeanStockError) return res.status(error.status || 400).json({ error: error.code, detail: error.detail ?? null });
       if (error instanceof refunds.RefundError) {
         return res.status(REFUND_CONFLICTS.includes(error.code) ? 409 : 400).json({ error: error.code, detail: error.detail ?? null });
       }

@@ -1,0 +1,362 @@
+"use strict";
+
+// 豆の在庫台帳（グラム）: 生豆・店舗用焙煎豆・オンライン販売用焙煎豆（未袋詰め）, 焙煎記録, 店舗使用記録 (2026-12-02).
+//
+// Records (Firestore, the payment server's own connection; nothing here is reachable from a browser without the staff
+// sign-in or from Factory without its signature):
+//   beanStock/{beanId}     { greenG: grams | null (not counted yet), storeG, onlineG, updatedAt }
+//   roastLogs/{roastId}    one roast: date, bean, green and roasted weight, loss, allocation, note, revisions (訂正履歴)
+//   beanLedger/{requestId} one entry per change: what moved (change), before and after, who, from where, why
+//   beanOps/{requestId}    the request id of every change: sent again it answers the first result and changes nothing;
+//                          reused for different content it is refused (REQUEST_ID_CONFLICT)
+//   beanDupKeys/{sha}      the same roast (date, bean, green, roasted) or the same usage within 30 minutes is refused as a
+//                          suspected double report (DUPLICATE_SUSPECTED) unless the CEO confirms it on the admin page
+//
+// Every change is one Firestore transaction: the stock, the roast record, the ledger entry and the request id are written
+// together or not at all, after every check. Nothing ever goes below zero. A green-bean count that was never taken
+// (greenG null) is not guessed: a roast is then recorded and reported as GREEN_NOT_COUNTED, and the balance stays unknown
+// until the CEO enters a count (棚卸し).
+//
+// Online stock: onlineG is roasted beans set aside for online sale, not yet in bags. Customers buy bags
+// (inventory/{sku}, server/inventory.js); only 袋詰め (pack) moves grams into bags, and only from the CEO's admin page.
+// Reservations by payment (held) and by 定期便 deliveries being prepared are never touched here.
+// Store usage takes grams from storeG only: it can never reduce the online stock or the bags on sale.
+
+const crypto = require("node:crypto");
+const { CATALOG } = require("./catalog");
+const { BEANS, BEAN_IDS, isBean, packable } = require("./bean-registry");
+
+const STOCK = "beanStock";
+const ROASTS = "roastLogs";
+const LEDGER = "beanLedger";
+const OPS = "beanOps";
+const DUP_KEYS = "beanDupKeys";
+const ADJUSTMENTS = "inventoryAdjustments"; // the existing audit of bag changes (server/inventory-adjustments.js)
+
+const MAX_GRAMS = 30000;
+const MIN_ROAST_GREEN_G = 50;
+// A roast loses between 8 % and 30 % of its weight; outside that the report is taken as a mistake and refused.
+const LOSS_RANGE = { min: 0.08, max: 0.30 };
+const USAGE_KINDS = ["brew", "tasting", "waste"];
+const POOLS = ["store", "online"];
+const DUP_WINDOW_MS = 30 * 60 * 1000;
+const MAX_NOTE = 500;
+const MAX_PACK_BAGS = 200;
+const REQUEST_RE = /^[A-Za-z0-9_-]{12,100}$/;
+const ROAST_ID_RE = /^roast_[a-f0-9]{24}$/;
+const ACTOR_RE = /^(shop-staff:[a-f0-9]{6,64}|factory-chatgpt:[0-9a-f-]{36})$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+class BeanStockError extends Error {
+  constructor(code, status = 400, detail = null) { super(code); this.code = code; this.status = status; this.detail = detail; }
+}
+const fail = (code, status = 400, detail = null) => { throw new BeanStockError(code, status, detail); };
+const sha = (v) => crypto.createHash("sha256").update(String(v)).digest("hex");
+const grams = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+const retryOnContention = (run) => require("./coffee-subscription-records").retryOnContention(run);
+
+// Japan dates (the shop's day).
+const jstDay = (ms) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 10);
+const addDays = (day, n) => { const d = new Date(`${day}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+function validDate(day, now, maxAgeDays) {
+  if (!DATE_RE.test(String(day || "")) || Number.isNaN(Date.parse(`${day}T00:00:00Z`)) || new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day) fail("INVALID_DATE");
+  if (day > jstDay(now)) fail("FUTURE_DATE");
+  if (day < addDays(jstDay(now), -maxAgeDays)) fail("DATE_TOO_OLD");
+  return day;
+}
+const validGrams = (v, code = "INVALID_GRAMS", min = 1) => (Number.isSafeInteger(v) && v >= min && v <= MAX_GRAMS ? v : fail(code));
+const validNote = (v) => {
+  if (v === undefined || v === null || v === "") return "";
+  if (typeof v !== "string" || v.length > MAX_NOTE || [...v].some((c) => c.charCodeAt(0) < 32 && c !== "\n" && c !== "\t" && c !== "\r")) fail("INVALID_NOTE");
+  return v.trim();
+};
+const validBean = (id) => (isBean(id) ? id : fail("UNKNOWN_BEAN", 400));
+function context({ requestId, actor, channel }) {
+  if (!REQUEST_RE.test(String(requestId || ""))) fail("INVALID_REQUEST_ID");
+  if (!ACTOR_RE.test(String(actor || ""))) fail("FORBIDDEN", 403);
+  if (!/^[a-z0-9-]{3,40}$/.test(String(channel || ""))) fail("FORBIDDEN", 403);
+  return { requestId, actor, channel };
+}
+
+// Loss and yield of a roast, as stored and shown (percent, two decimals).
+function roastFigures(greenG, roastedG) {
+  const lossG = greenG - roastedG;
+  return { lossG, lossRatePct: Math.round((lossG * 10000) / greenG) / 100, yieldPct: Math.round((roastedG * 10000) / greenG) / 100 };
+}
+
+// The checks of a roast that need no stored data (also used by the report parser for its answer).
+function checkRoast({ greenG, roastedG, storeG, onlineG }) {
+  validGrams(greenG, "INVALID_GREEN_WEIGHT", MIN_ROAST_GREEN_G);
+  validGrams(roastedG, "INVALID_ROASTED_WEIGHT");
+  if (roastedG >= greenG) fail("ROASTED_NOT_LESS_THAN_GREEN");
+  const rate = (greenG - roastedG) / greenG;
+  if (rate < LOSS_RANGE.min || rate > LOSS_RANGE.max) fail("LOSS_RATE_OUT_OF_RANGE", 400, roastFigures(greenG, roastedG));
+  if (!Number.isSafeInteger(storeG) || storeG < 0 || !Number.isSafeInteger(onlineG) || onlineG < 0) fail("INVALID_ALLOCATION");
+  if (storeG + onlineG !== roastedG) fail("ALLOCATION_MISMATCH", 400, { roastedG, storeG, onlineG });
+}
+
+const stockRef = (db, beanId) => db.collection(STOCK).doc(beanId);
+const counts = (snap) => {
+  const d = snap && snap.exists ? snap.data() || {} : {};
+  return { greenG: Number.isSafeInteger(d.greenG) && d.greenG >= 0 ? d.greenG : null, storeG: grams(d.storeG), onlineG: grams(d.onlineG) };
+};
+
+// Applies a change to counts; refuses anything that would go below zero. Green: null (not counted) stays null.
+function applyChange(before, change) {
+  const after = { ...before };
+  for (const pool of ["storeG", "onlineG"]) {
+    if (!change[pool]) continue;
+    after[pool] = before[pool] + change[pool];
+    if (after[pool] < 0) fail(pool === "storeG" ? "INSUFFICIENT_STORE_STOCK" : "INSUFFICIENT_ONLINE_STOCK", 409, { available: before[pool], needed: -change[pool] });
+  }
+  if (change.greenG && before.greenG !== null) {
+    after.greenG = before.greenG + change.greenG;
+    if (after.greenG < 0) fail("INSUFFICIENT_GREEN_STOCK", 409, { available: before.greenG, needed: -change.greenG });
+  }
+  return after;
+}
+
+// One change, in one transaction. plan(tx, reads) returns { beanId, change, ledger, writes(tx), result }.
+// reads: the request id record and the bean's stock (read first, as Firestore needs every read before any write).
+async function runOp(db, { op, ctx, digest, beanId, extraReads = async () => ({}), now }, plan) {
+  const opRef = db.collection(OPS).doc(ctx.requestId);
+  return retryOnContention(() => db.runTransaction(async (tx) => {
+    const [previous, stock] = await Promise.all([tx.get(opRef), tx.get(stockRef(db, beanId))]);
+    if (previous.exists) {
+      const p = previous.data() || {};
+      if (p.op !== op || p.digest !== digest || p.actor !== ctx.actor) fail("REQUEST_ID_CONFLICT", 409);
+      return { ...(p.result || {}), applied: false };
+    }
+    const extra = await extraReads(tx);
+    const before = counts(stock);
+    const planned = plan({ before, extra });
+    const after = { ...applyChange(before, planned.change), ...(planned.afterPatch || {}) };
+    const at = new Date(now);
+    planned.writes?.(tx, at);
+    tx.set(stockRef(db, beanId), { ...after, updatedAt: at }, { merge: true });
+    const result = { ...planned.result, beanId, stock: after, applied: true, ...(planned.warnings?.length ? { warnings: planned.warnings } : {}) };
+    tx.create(db.collection(LEDGER).doc(ctx.requestId), { op, beanId, change: planned.change, before, after, actor: ctx.actor, channel: ctx.channel,
+      requestId: ctx.requestId, refId: planned.refId || null, kind: planned.kind || null, date: planned.date || null, note: planned.note || "",
+      ...(planned.ledger || {}), createdAt: at });
+    tx.create(opRef, { op, digest, actor: ctx.actor, result, at });
+    return result;
+  }));
+}
+
+const digestOf = (o) => sha(JSON.stringify(o));
+const dupId = (parts) => sha(parts.join("|"));
+const dupRef = (db, parts) => db.collection(DUP_KEYS).doc(dupId(parts));
+
+// ---- 焙煎記録 ----------------------------------------------------------------------------------------------------
+// maxAgeDays: how far back a date may be (Factory reports: 14 days; the admin page: a year).
+async function recordRoast(db, input, { requestId, actor, channel, now = Date.now(), maxAgeDays = 366, confirmDuplicate = false } = {}) {
+  const ctx = context({ requestId, actor, channel });
+  const beanId = validBean(input.beanId);
+  const date = validDate(input.date, now, maxAgeDays);
+  const { greenG, roastedG, storeG, onlineG } = input;
+  checkRoast({ greenG, roastedG, storeG, onlineG });
+  const note = validNote(input.note);
+  const sourceText = input.sourceText ? validNote(input.sourceText) : "";
+  const roastId = `roast_${sha(`roast|${ctx.requestId}`).slice(0, 24)}`;
+  const roastRef = db.collection(ROASTS).doc(roastId);
+  const keyRef = dupRef(db, ["roast", date, beanId, greenG, roastedG]);
+  const digest = digestOf({ beanId, date, greenG, roastedG, storeG, onlineG, note });
+  return runOp(db, { op: "roast", ctx, digest, beanId, now, extraReads: async (tx) => ({ key: await tx.get(keyRef) }) }, ({ before, extra }) => {
+    if (extra.key.exists && extra.key.data()?.active && !confirmDuplicate) fail("DUPLICATE_SUSPECTED", 409, { roastId: extra.key.data().roastId });
+    const figures = roastFigures(greenG, roastedG);
+    const warnings = before.greenG === null ? ["GREEN_NOT_COUNTED"] : [];
+    return {
+      change: { greenG: -greenG, storeG, onlineG }, refId: roastId, kind: "roast", date, note,
+      ledger: { greenTracked: before.greenG !== null, ...(sourceText ? { sourceText } : {}) }, warnings,
+      writes: (tx, at) => {
+        tx.create(roastRef, { roastId, beanId, beanName: BEANS[beanId].name, date, greenG, roastedG, ...figures, storeG, onlineG, note,
+          ...(sourceText ? { sourceText } : {}), status: "active", greenTracked: before.greenG !== null, revisions: [],
+          createdAt: at, createdBy: ctx.actor, channel: ctx.channel, requestId: ctx.requestId });
+        tx.set(keyRef, { roastId, active: true, at });
+      },
+      result: { roastId, date, greenG, roastedG, ...figures, storeG, onlineG },
+    };
+  });
+}
+
+// 訂正: new values for a roast (or void: everything given back). The difference moves in the same transaction; a
+// correction that would make any stock negative is refused. Every revision is kept on the roast (before, after, who, why).
+async function correctRoast(db, input, { requestId, actor, channel, now = Date.now(), maxAgeDays = 366 } = {}) {
+  const ctx = context({ requestId, actor, channel });
+  if (!ROAST_ID_RE.test(String(input.roastId || ""))) fail("UNKNOWN_ROAST", 404);
+  const reason = validNote(input.reason);
+  if (!reason) fail("REASON_REQUIRED");
+  const voiding = input.void === true;
+  const roastRef = db.collection(ROASTS).doc(input.roastId);
+  const first = await roastRef.get();
+  if (!first.exists) fail("UNKNOWN_ROAST", 404);
+  const beanId = first.data().beanId;
+  const next = voiding ? null : { date: validDate(input.date, now, maxAgeDays), greenG: input.greenG, roastedG: input.roastedG, storeG: input.storeG, onlineG: input.onlineG,
+    note: validNote(input.note) };
+  if (next) checkRoast(next);
+  const digest = digestOf({ roastId: input.roastId, voiding, next, reason });
+  const newKeyId = next ? dupId(["roast", next.date, beanId, next.greenG, next.roastedG]) : null;
+  const newKeyRef = next ? db.collection(DUP_KEYS).doc(newKeyId) : null;
+  return runOp(db, { op: "roast_correct", ctx, digest, beanId, now,
+    extraReads: async (tx) => {
+      const roast = await tx.get(roastRef);
+      const r = roast.data() || {};
+      const oldKeyId = dupId(["roast", r.date, beanId, r.greenG, r.roastedG]);
+      const oldKeyRef = db.collection(DUP_KEYS).doc(oldKeyId);
+      const newKey = newKeyRef && newKeyId !== oldKeyId ? await tx.get(newKeyRef) : null;
+      return { roast, oldKeyId, oldKeyRef, newKey };
+    } }, ({ extra }) => {
+    const r = extra.roast.data() || {};
+    if (r.status !== "active") fail("ROAST_VOIDED", 409);
+    if (r.beanId !== beanId) fail("UNKNOWN_ROAST", 404);
+    const was = { date: r.date, greenG: r.greenG, roastedG: r.roastedG, storeG: r.storeG, onlineG: r.onlineG, note: r.note || "" };
+    const now_ = next || { ...was, greenG: 0, roastedG: 0, storeG: 0, onlineG: 0 };
+    const sameKey = Boolean(next) && extra.oldKeyId === newKeyId;
+    if (next && !sameKey && extra.newKey?.exists && extra.newKey.data()?.active) fail("DUPLICATE_SUSPECTED", 409, { roastId: extra.newKey.data().roastId });
+    const change = { greenG: was.greenG - now_.greenG, storeG: now_.storeG - was.storeG, onlineG: now_.onlineG - was.onlineG };
+    return {
+      change, refId: input.roastId, kind: voiding ? "roast_void" : "roast_correct", date: now_.date, note: reason,
+      ledger: { was, now: next },
+      writes: (tx, at) => {
+        const revision = { at, by: ctx.actor, channel: ctx.channel, requestId: ctx.requestId, reason, before: was, after: next };
+        const update = voiding ? { status: "voided", voidedAt: at } : { ...next, ...roastFigures(next.greenG, next.roastedG) };
+        tx.update(roastRef, { ...update, revisions: [...(r.revisions || []), revision], updatedAt: at });
+        if (voiding || !sameKey) tx.set(extra.oldKeyRef, { roastId: input.roastId, active: false, at }, { merge: true });
+        if (next && !sameKey) tx.set(newKeyRef, { roastId: input.roastId, active: true, at });
+      },
+      result: { roastId: input.roastId, status: voiding ? "voided" : "active", ...(next ? { ...next, ...roastFigures(next.greenG, next.roastedG) } : {}) },
+    };
+  });
+}
+
+// ---- 店舗使用・試飲・廃棄 ----------------------------------------------------------------------------------------
+// pool "store" (default). "online" only for waste, and only from the admin page (allowOnline): a report never touches
+// the online stock.
+async function recordUsage(db, input, { requestId, actor, channel, now = Date.now(), maxAgeDays = 366, allowOnline = false, confirmDuplicate = false } = {}) {
+  const ctx = context({ requestId, actor, channel });
+  const beanId = validBean(input.beanId);
+  const date = validDate(input.date, now, maxAgeDays);
+  if (!USAGE_KINDS.includes(input.kind)) fail("INVALID_USAGE_KIND");
+  const pool = input.pool === undefined ? "store" : input.pool;
+  if (!POOLS.includes(pool)) fail("INVALID_POOL");
+  if (pool === "online" && (!allowOnline || input.kind !== "waste")) fail("ONLINE_POOL_NOT_ALLOWED", 403);
+  const g = validGrams(input.grams);
+  const note = validNote(input.note);
+  const sourceText = input.sourceText ? validNote(input.sourceText) : "";
+  const keyRef = dupRef(db, ["usage", date, beanId, input.kind, pool, g]);
+  const digest = digestOf({ beanId, date, kind: input.kind, pool, g, note });
+  return runOp(db, { op: "usage", ctx, digest, beanId, now, extraReads: async (tx) => ({ key: await tx.get(keyRef) }) }, ({ extra }) => {
+    const last = extra.key.exists ? extra.key.data()?.at : null;
+    const lastMs = last?.toMillis ? last.toMillis() : last instanceof Date ? last.getTime() : null;
+    if (lastMs !== null && now - lastMs < DUP_WINDOW_MS && !confirmDuplicate) fail("DUPLICATE_SUSPECTED", 409);
+    return {
+      change: pool === "store" ? { storeG: -g } : { onlineG: -g }, kind: input.kind, date, note,
+      ledger: { pool, grams: g, ...(sourceText ? { sourceText } : {}) },
+      writes: (tx, at) => tx.set(keyRef, { at }),
+      result: { date, kind: input.kind, pool, grams: g },
+    };
+  });
+}
+
+// ---- 在庫移動（店舗用 ⇄ オンライン販売用） --------------------------------------------------------------------------
+async function transfer(db, input, { requestId, actor, channel, now = Date.now() } = {}) {
+  const ctx = context({ requestId, actor, channel });
+  const beanId = validBean(input.beanId);
+  if (!POOLS.includes(input.from) || !POOLS.includes(input.to) || input.from === input.to) fail("INVALID_POOL");
+  const g = validGrams(input.grams);
+  const note = validNote(input.note);
+  const digest = digestOf({ beanId, from: input.from, to: input.to, g, note });
+  return runOp(db, { op: "transfer", ctx, digest, beanId, now }, () => ({
+    change: input.from === "store" ? { storeG: -g, onlineG: g } : { storeG: g, onlineG: -g }, kind: "transfer", note, date: jstDay(now),
+    ledger: { from: input.from, to: input.to, grams: g },
+    result: { from: input.from, to: input.to, grams: g },
+  }));
+}
+
+// ---- 生豆：入荷・棚卸し ---------------------------------------------------------------------------------------------
+// receive: adds to a counted balance (a bean never counted must be counted first: its true balance is unknown).
+// count: sets the balance to what was weighed; the difference is recorded.
+async function green(db, input, { requestId, actor, channel, now = Date.now() } = {}) {
+  const ctx = context({ requestId, actor, channel });
+  const beanId = validBean(input.beanId);
+  if (!["receive", "count"].includes(input.kind)) fail("INVALID_GREEN_KIND");
+  const g = validGrams(input.grams, "INVALID_GRAMS", input.kind === "count" ? 0 : 1);
+  const note = validNote(input.note);
+  const digest = digestOf({ beanId, kind: input.kind, g, note });
+  return runOp(db, { op: "green", ctx, digest, beanId, now }, ({ before }) => {
+    if (input.kind === "receive" && before.greenG === null) fail("GREEN_COUNT_FIRST", 409);
+    return {
+      // A count sets the balance (a bean never counted starts here): afterPatch, the change records the difference.
+      change: input.kind === "receive" ? { greenG: g } : { greenG: before.greenG === null ? 0 : g - before.greenG },
+      kind: `green_${input.kind}`, note, date: jstDay(now), ledger: { grams: g },
+      afterPatch: input.kind === "count" ? { greenG: g } : null,
+      result: { kind: input.kind, grams: g },
+    };
+  });
+}
+
+// ---- 袋詰め（オンライン販売用の g → 販売できる袋） --------------------------------------------------------------------
+// The CEO's admin page only. onlineG − bags × 100 g, inventory/{sku}.ready + bags, audited in inventoryAdjustments as
+// every other stock_in. held and sold are never touched; a broken stock record is refused.
+async function pack(db, input, { requestId, actor, channel, now = Date.now(), catalog = CATALOG } = {}) {
+  const ctx = context({ requestId, actor, channel });
+  const beanId = validBean(input.beanId);
+  const target = packable(beanId, input.sku, catalog) || fail("NOT_PACKABLE", 400);
+  const bags = input.bags;
+  if (!Number.isSafeInteger(bags) || bags < 1 || bags > MAX_PACK_BAGS) fail("INVALID_BAGS");
+  const g = bags * target.contentG;
+  const invRef = db.collection("inventory").doc(target.sku);
+  const adjRef = db.collection(ADJUSTMENTS).doc(ctx.requestId);
+  const digest = digestOf({ beanId, sku: target.sku, bags });
+  return runOp(db, { op: "pack", ctx, digest, beanId, now, extraReads: async (tx) => ({ inv: await tx.get(invRef), adj: await tx.get(adjRef) }) }, ({ extra }) => {
+    if (extra.adj.exists) fail("REQUEST_ID_CONFLICT", 409);
+    const controlled = Boolean(catalog[target.sku].saleControl);
+    if (!extra.inv.exists && !controlled) fail("NO_STOCK_RECORD", 409);
+    const d = extra.inv.exists ? extra.inv.data() || {} : { ready: 0, held: 0, sold: 0 };
+    if (![d.ready, d.held, d.sold].every((n) => Number.isSafeInteger(n) && n >= 0) || d.held > d.ready) fail("INVALID_INVENTORY_STATE", 409);
+    const before = { ready: d.ready, held: d.held, sold: d.sold };
+    const after = { ...before, ready: before.ready + bags };
+    return {
+      change: { onlineG: -g }, kind: "pack", date: jstDay(now), ledger: { sku: target.sku, bags, grams: g, bagsBefore: before, bagsAfter: after },
+      writes: (tx, at) => {
+        if (extra.inv.exists) tx.update(invRef, { ready: after.ready });
+        else tx.create(invRef, { ...after, createdAt: at, createdBy: "bean-stock:pack" });
+        tx.create(adjRef, { sku: target.sku, action: "stock_in", quantity: bags, actor: ctx.actor, requestId: ctx.requestId, before, after,
+          remaining: after.ready - after.held, channel: "shop-admin-pack", beanId, grams: g, createdAt: at });
+      },
+      result: { sku: target.sku, bags, grams: g, remainingBags: after.ready - after.held },
+    };
+  });
+}
+
+// ---- 照会 ------------------------------------------------------------------------------------------------------
+async function beansOverview(db, { catalog = CATALOG } = {}) {
+  const snaps = await Promise.all(BEAN_IDS.map((id) => stockRef(db, id).get()));
+  return BEAN_IDS.map((id, i) => ({ beanId: id, name: BEANS[id].name, skus: BEANS[id].skus,
+    packSkus: BEANS[id].packSkus.filter((sku) => packable(id, sku, catalog)), ...counts(snaps[i]) }));
+}
+
+const toMs = (v) => (v?.toMillis ? v.toMillis() : v instanceof Date ? v.getTime() : typeof v === "number" ? v : null);
+const plain = (row) => JSON.parse(JSON.stringify(row, (_k, v) => (v && typeof v.toMillis === "function" ? v.toMillis() : v)));
+
+// Newest first (one ordered field: no composite index). beanId filters after reading.
+async function ledger(db, { limit = 100, beanId = null } = {}) {
+  const n = Math.min(Math.max(Number.isSafeInteger(limit) ? limit : 100, 1), 300);
+  if (beanId !== null && !isBean(beanId)) fail("UNKNOWN_BEAN");
+  const docs = (await db.collection(LEDGER).orderBy("createdAt", "desc").limit(beanId ? 300 : n).get()).docs;
+  return docs.map((d) => ({ id: d.id, ...plain(d.data()), createdAt: toMs(d.data().createdAt) }))
+    .filter((e) => !beanId || e.beanId === beanId).slice(0, n)
+    // Factory and the page never need who exactly beyond the channel and actor kind.
+    .map(({ sourceText, ...e }) => ({ ...e, ...(sourceText ? { sourceText } : {}) }));
+}
+
+async function roasts(db, { limit = 50 } = {}) {
+  const n = Math.min(Math.max(Number.isSafeInteger(limit) ? limit : 50, 1), 200);
+  const docs = (await db.collection(ROASTS).orderBy("createdAt", "desc").limit(n).get()).docs;
+  return docs.map((d) => ({ ...plain(d.data()), createdAt: toMs(d.data().createdAt) }));
+}
+
+module.exports = {
+  STOCK, ROASTS, LEDGER, OPS, DUP_KEYS, LOSS_RANGE, USAGE_KINDS, POOLS, MAX_GRAMS, DUP_WINDOW_MS, BeanStockError, jstDay, addDays, roastFigures, checkRoast,
+  recordRoast, correctRoast, recordUsage, transfer, green, pack, beansOverview, ledger, roasts,
+};

@@ -211,7 +211,10 @@ test("store: 禅の深煎り（ペルー） top left as 「今、飲んでほし
   assert.match(page, /stockStatus\(activeItem\) === "comingSoon" \? \(\s*<button className="modal-cta-link is-disabled" disabled>/);
   // The admin page has the tab; the routes are behind the staff sign-in of the shipping page.
   const admin = fs.readFileSync(path.join(__dirname, "..", "src", "pages", "SubscriptionShippingAdminPage.jsx"), "utf8");
-  assert.match(admin, /products: "商品の販売状態"/);
+  // 2026-12-02: the panel lives in 管理画面 → 商品・オンライン; the earlier ?tab=products opens that tab.
+  assert.match(admin, /online: "商品・オンライン"/);
+  assert.ok(admin.includes('tab === "online" && <><OnlinePanel {...props} /><ProductSalesPanel'));
+  assert.match(admin, /if \(asked === "products"\) return "online";/);
   const fulfillment = fs.readFileSync(path.join(__dirname, "coffee-subscription-fulfillment.js"), "utf8");
   assert.ok(fulfillment.indexOf('require("./sale-status").addRoutes(router') > fulfillment.indexOf("router.use(auth.guard);"));
 });

@@ -467,6 +467,8 @@ function createRouter({ getDb, getStripe = () => null, notify = async () => {}, 
   require("./order-fulfillment").addRoutes(router, { getDb, sendMail, clock, log, onMailFailed });
   // 商品の販売状態 (販売中・売り切れ・COMING SOON) and roasted stock, behind the same staff sign-in (server/sale-status.js).
   require("./sale-status").addRoutes(router, { getDb, clock, log });
+  // 豆の在庫台帳（生豆・焙煎・店舗用・オンライン用）, behind the same sign-in; changes by the owner only (server/bean-ops.js).
+  require("./bean-ops").addRoutes(router, { getDb, clock, log, env });
   return router;
 }
 

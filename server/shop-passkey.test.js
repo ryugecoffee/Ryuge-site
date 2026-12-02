@@ -1,0 +1,195 @@
+"use strict";
+
+// 2026-12-02: passkey sign-in of the CEO (server/shop-passkey.js, server/shop-staff-auth.js), with a software authenticator
+// (an ES256 key made here, signing exactly as Touch ID / Face ID would): registration only from a fresh mailed-link
+// session of the owner, discoverable sign-in with user verification, 30-day sessions, single-use challenges, wrong origin,
+// counter, deletion and revocation, and removal of the owner's address ending everything.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const { isoCBOR } = require("@simplewebauthn/server/helpers");
+const auth = require("./shop-staff-auth");
+const passkey = require("./shop-passkey");
+
+const OWNER = "ceo@example.com";
+const STAFF = "staff@example.com";
+const ENV = { COFFEE_SUBSCRIPTION_FULFILLMENT_ENABLED: "true", SHOP_STAFF_EMAILS: `${OWNER},${STAFF}`, SHOP_OWNER_EMAIL: OWNER };
+const ORIGIN = "https://coffee.ryuge.biz";
+const sha = (v) => crypto.createHash("sha256").update(String(v)).digest("hex");
+const b64u = (b) => Buffer.from(b).toString("base64url");
+const T0 = Date.parse("2026-12-02T01:00:00Z");
+
+// A Firestore stand-in: docs, equality queries, transactions.
+function fakeDb() {
+  const store = new Map();
+  const ref = (name, id) => ({
+    id, key: `${name}/${id}`,
+    get: async () => snap(name, id),
+    create: async (v) => { if (store.has(`${name}/${id}`)) throw new Error("ALREADY_EXISTS"); store.set(`${name}/${id}`, v); },
+    update: async (v) => { store.set(`${name}/${id}`, { ...store.get(`${name}/${id}`), ...v }); },
+    delete: async () => { store.delete(`${name}/${id}`); },
+  });
+  const snap = (name, id) => ({ id, exists: store.has(`${name}/${id}`), data: () => store.get(`${name}/${id}`), ref: ref(name, id) });
+  const query = (name, filters) => ({
+    where: (f, _op, v) => query(name, [...filters, [f, v]]),
+    limit: () => query(name, filters),
+    get: async () => ({ docs: [...store.keys()].filter((k) => k.startsWith(`${name}/`)).map((k) => snap(name, k.slice(name.length + 1)))
+      .filter((s) => filters.every(([f, v]) => s.data()[f] === v)) }),
+  });
+  return {
+    store,
+    collection: (name) => ({ doc: (id) => ref(name, id), where: (f, op, v) => query(name, [[f, v]]) }),
+    async runTransaction(fn) {
+      const writes = [];
+      const tx = { get: async (r) => r.get(), create: (r, v) => writes.push(() => r.create(v)), update: (r, v) => writes.push(() => r.update(v)),
+        delete: (r) => writes.push(() => r.delete()), set: (r, v) => writes.push(() => store.set(r.key, v)) };
+      const out = await fn(tx);
+      for (const w of writes) await w();
+      return out;
+    },
+  };
+}
+
+// A software authenticator for one credential.
+function authenticator(rpId = "coffee.ryuge.biz") {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const jwk = publicKey.export({ format: "jwk" });
+  const credId = crypto.randomBytes(16);
+  let counter = 0;
+  const rpHash = crypto.createHash("sha256").update(rpId).digest();
+  const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+  return {
+    id: b64u(credId),
+    register(challenge, origin = ORIGIN) {
+      const cose = isoCBOR.encode(new Map([[1, 2], [3, -7], [-1, 1], [-2, Buffer.from(jwk.x, "base64url")], [-3, Buffer.from(jwk.y, "base64url")]]));
+      const authData = Buffer.concat([rpHash, Buffer.from([0x45]), u32(0), Buffer.alloc(16), Buffer.from([0, credId.length]), credId, Buffer.from(cose)]);
+      const attestationObject = isoCBOR.encode(new Map([["fmt", "none"], ["attStmt", new Map()], ["authData", authData]]));
+      const clientDataJSON = Buffer.from(JSON.stringify({ type: "webauthn.create", challenge, origin }));
+      return { id: b64u(credId), rawId: b64u(credId), type: "public-key", clientExtensionResults: {},
+        response: { clientDataJSON: b64u(clientDataJSON), attestationObject: b64u(attestationObject), transports: ["internal"] } };
+    },
+    login(challenge, { origin = ORIGIN, setCounter } = {}) {
+      counter = setCounter ?? counter + 1;
+      const authData = Buffer.concat([rpHash, Buffer.from([0x05]), u32(counter)]);
+      const clientDataJSON = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge, origin }));
+      const signature = crypto.sign("sha256", Buffer.concat([authData, crypto.createHash("sha256").update(clientDataJSON).digest()]), privateKey);
+      return { id: b64u(credId), rawId: b64u(credId), type: "public-key", clientExtensionResults: {},
+        response: { clientDataJSON: b64u(clientDataJSON), authenticatorData: b64u(authData), signature: b64u(signature), userHandle: null } };
+    },
+  };
+}
+
+// A mailed-link session for an address, as startSession makes it.
+async function emailSession(db, email, now, env = ENV) {
+  const token = crypto.randomBytes(32).toString("base64url");
+  await db.collection(auth.LOGINS).doc(sha(token)).create({ staffKey: sha(email), expiresAt: new Date(now + 60000), usedAt: null, createdAt: new Date(now) });
+  const s = await auth.startSession({ db, config: auth.configFrom(env), token, now });
+  return `Bearer ${s.sessionToken}`;
+}
+const who = (db, header, now, env = ENV) => auth.authenticate({ db, config: auth.configFrom(env), header, now });
+const ctx = async (db, header, now, env = ENV) => ({ db, config: auth.configFrom(env), sessions: auth.SESSIONS, staff: await who(db, header, now, env), now });
+
+async function registerOwner(db, dev, now = T0) {
+  const header = await emailSession(db, OWNER, now);
+  const o = await passkey.registrationOptions(await ctx(db, header, now));
+  await passkey.registerPasskey({ ...(await ctx(db, header, now)), challengeId: o.challengeId, response: dev.register(o.options.challenge), name: "MacBook" });
+  return header;
+}
+async function signIn(db, dev, now, opts) {
+  const o = await passkey.loginOptions({ db, config: auth.configFrom(ENV), now });
+  return passkey.login({ db, config: auth.configFrom(ENV), sessions: auth.SESSIONS, challengeId: o.challengeId, response: dev.login(o.options.challenge, opts), now });
+}
+
+test("config: the owner must be a listed staff member; relying party coffee.ryuge.biz", () => {
+  const c = auth.configFrom(ENV);
+  assert.equal(c.ownerKey, sha(OWNER));
+  assert.deepEqual(c.passkey, { rpId: "coffee.ryuge.biz", origins: ["https://coffee.ryuge.biz"] });
+  assert.equal(auth.configFrom({ ...ENV, SHOP_OWNER_EMAIL: "other@example.com" }).ownerKey, null);
+  assert.equal(auth.configFrom({ ...ENV, SHOP_OWNER_EMAIL: "" }).ownerKey, null);
+  // An http origin other than localhost is never accepted.
+  assert.deepEqual(auth.configFrom({ ...ENV, PASSKEY_ORIGINS: "http://evil.example,https://coffee.ryuge.biz" }).passkey.origins, ["https://coffee.ryuge.biz"]);
+});
+
+test("registration: owner only, from a mailed-link session under 15 minutes old", async () => {
+  const db = fakeDb();
+  const staff = await emailSession(db, STAFF, T0);
+  await assert.rejects(passkey.registrationOptions(await ctx(db, staff, T0)), /OWNER_ONLY/);
+  const owner = await emailSession(db, OWNER, T0);
+  await assert.rejects(passkey.registrationOptions(await ctx(db, owner, T0 + 16 * 60000)), /REAUTH_REQUIRED/);
+  const dev = authenticator();
+  await registerOwner(db, dev);
+  // A passkey session may not add another passkey.
+  const s = await signIn(db, dev, T0 + 1000);
+  await assert.rejects(passkey.registrationOptions(await ctx(db, `Bearer ${s.sessionToken}`, T0 + 2000)), /REAUTH_REQUIRED/);
+  // The same credential cannot be registered twice (excluded, and refused if sent anyway).
+  const again = await emailSession(db, OWNER, T0);
+  const o = await passkey.registrationOptions(await ctx(db, again, T0));
+  assert.deepEqual(o.options.excludeCredentials.map((c) => c.id), [dev.id]);
+  assert.equal(o.options.authenticatorSelection.userVerification, "required");
+  await assert.rejects(passkey.registerPasskey({ ...(await ctx(db, again, T0)), challengeId: o.challengeId, response: dev.register(o.options.challenge) }), /PASSKEY_ALREADY_REGISTERED/);
+});
+
+test("sign-in: a 30-day owner session, kept after the tab closes; challenges are single use; wrong origin refused", async () => {
+  const db = fakeDb();
+  const dev = authenticator();
+  await registerOwner(db, dev);
+  const s = await signIn(db, dev, T0 + 1000);
+  assert.equal(s.kind, "passkey");
+  assert.equal(Date.parse(s.expiresAt) - (T0 + 1000), 30 * 24 * 3600 * 1000);
+  const me = await who(db, `Bearer ${s.sessionToken}`, T0 + 29 * 24 * 3600 * 1000);
+  assert.deepEqual([me.owner, me.kind], [true, "passkey"]);
+  await assert.rejects(who(db, `Bearer ${s.sessionToken}`, T0 + 31 * 24 * 3600 * 1000), /SESSION_EXPIRED/);
+  // Replaying a used challenge.
+  const o = await passkey.loginOptions({ db, config: auth.configFrom(ENV), now: T0 });
+  const response = dev.login(o.options.challenge);
+  await passkey.login({ db, config: auth.configFrom(ENV), sessions: auth.SESSIONS, challengeId: o.challengeId, response, now: T0 });
+  await assert.rejects(passkey.login({ db, config: auth.configFrom(ENV), sessions: auth.SESSIONS, challengeId: o.challengeId, response, now: T0 }), /PASSKEY_CHALLENGE_INVALID/);
+  // Expired challenge, another site's origin, an unknown key, a counter going back.
+  const late = await passkey.loginOptions({ db, config: auth.configFrom(ENV), now: T0 });
+  await assert.rejects(passkey.login({ db, config: auth.configFrom(ENV), sessions: auth.SESSIONS, challengeId: late.challengeId, response: dev.login(late.options.challenge), now: T0 + 6 * 60000 }), /PASSKEY_CHALLENGE_INVALID/);
+  await assert.rejects(signIn(db, dev, T0, { origin: "https://ryuge-coffee.example" }), /PASSKEY_NOT_VERIFIED/);
+  await assert.rejects(signIn(db, authenticator(), T0), /PASSKEY_UNKNOWN/);
+  await assert.rejects(signIn(db, dev, T0, { setCounter: 1 }), /PASSKEY_NOT_VERIFIED/);
+});
+
+test("the owner's address removed or changed: passkey sign-in and its sessions end at once", async () => {
+  const db = fakeDb();
+  const dev = authenticator();
+  await registerOwner(db, dev);
+  const s = await signIn(db, dev, T0);
+  const header = `Bearer ${s.sessionToken}`;
+  await assert.rejects(who(db, header, T0, { ...ENV, SHOP_STAFF_EMAILS: STAFF }), /SESSION_EXPIRED/);
+  await assert.rejects(who(db, header, T0, { ...ENV, SHOP_OWNER_EMAIL: STAFF }), /SESSION_EXPIRED/);
+  const o = await passkey.loginOptions({ db, config: auth.configFrom(ENV), now: T0 });
+  await assert.rejects(passkey.login({ db, config: auth.configFrom({ ...ENV, SHOP_OWNER_EMAIL: STAFF }), sessions: auth.SESSIONS, challengeId: o.challengeId,
+    response: dev.login(o.options.challenge), now: T0 }), /PASSKEY_UNKNOWN/);
+  await assert.rejects(passkey.loginOptions({ db, config: auth.configFrom({ ...ENV, SHOP_OWNER_EMAIL: "" }), now: T0 }), /PASSKEY_DISABLED/);
+});
+
+test("settings: list, delete a passkey (its sessions end), sign out every other device; staff cannot", async () => {
+  const db = fakeDb();
+  const dev = authenticator();
+  const emailHeader = await registerOwner(db, dev);
+  const a = await signIn(db, dev, T0);
+  const b = await signIn(db, dev, T0 + 1);
+  const view = await passkey.security(await ctx(db, `Bearer ${a.sessionToken}`, T0 + 2));
+  assert.equal(view.passkeys.length, 1);
+  assert.equal(view.passkeys[0].name, "MacBook");
+  assert.equal(view.sessions.filter((x) => x.current).length, 1);
+  assert.equal(JSON.stringify(view).includes(OWNER), false, "no address in the answer");
+  const staff = await emailSession(db, STAFF, T0);
+  await assert.rejects(passkey.revokeSessions({ ...(await ctx(db, staff, T0)), scope: "others" }), /OWNER_ONLY/);
+  await assert.rejects(passkey.deletePasskey({ ...(await ctx(db, staff, T0)), id: view.passkeys[0].id }), /OWNER_ONLY/);
+  // Others: b and the mailed-link session end, a stays.
+  const r = await passkey.revokeSessions({ ...(await ctx(db, `Bearer ${a.sessionToken}`, T0 + 3)), scope: "others" });
+  assert.equal(r.sessionsEnded, 2);
+  await assert.rejects(who(db, `Bearer ${b.sessionToken}`, T0 + 4), /SESSION_EXPIRED/);
+  await assert.rejects(who(db, emailHeader, T0 + 4), /SESSION_EXPIRED/);
+  const d = await passkey.deletePasskey({ ...(await ctx(db, `Bearer ${a.sessionToken}`, T0 + 5)), id: view.passkeys[0].id });
+  assert.deepEqual([d.deleted, d.endedCurrent], [true, true]);
+  await assert.rejects(who(db, `Bearer ${a.sessionToken}`, T0 + 6), /SESSION_EXPIRED/);
+  await assert.rejects(signIn(db, dev, T0 + 7), /PASSKEY_UNKNOWN/);
+  // The mailed link still works (recovery).
+  const back = await emailSession(db, OWNER, T0 + 8);
+  assert.equal((await who(db, back, T0 + 9)).kind, "email");
+});

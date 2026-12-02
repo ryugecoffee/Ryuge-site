@@ -1,17 +1,30 @@
-// 珈琲の定期便 ④: the shop's shipping page (/admin/subscription-shipping). It only calls the payment server
-// (server/coffee-subscription-fulfillment.js), which checks the staff member's session on every request. Staff sign in
-// by a link mailed to their listed address; the 2-hour session is kept in this tab only (sessionStorage), never in the
-// URL or in localStorage, and signing out ends it on the server.
+// 珈琲の定期便 ④: the shop's shipping page (/admin/subscription-shipping), now the shop's admin page (/admin). It only calls the
+// payment server (server/coffee-subscription-fulfillment.js), which checks the staff member's session on every request.
+// Staff sign in by a link mailed to their listed address: that 2-hour session is kept in this tab only (sessionStorage),
+// never in the URL. The CEO may sign in with a passkey (Touch ID / Face ID, server/shop-passkey.js, 2026-12-02): that
+// session lasts up to 30 days and is kept in localStorage so that closing the tab does not sign out; it is still checked
+// on the server on every request and ends there on sign-out, on 「ほかの端末をログアウト」 or when its passkey is deleted.
 import { PAYMENT_API_BASE } from "./paymentEnv.js";
 import { PRODUCT_DATA } from "../productData.js";
 
 const SESSION_KEY = "ryuge-shipping-staff-session";
+const PASSKEY_SESSION_KEY = "ryuge-admin-passkey-session";
 const BASE = `${PAYMENT_API_BASE}/internal/coffee-subscription/fulfillment`;
 
+const readStored = (storage, key) => {
+  try { const v = JSON.parse(storage.getItem(key) || "null"); return v && Date.parse(v.expiresAt) > Date.now() ? v : null; } catch { return null; }
+};
 export const staffSession = {
-  get() { try { const v = JSON.parse(sessionStorage.getItem(SESSION_KEY) || "null"); return v && Date.parse(v.expiresAt) > Date.now() ? v : null; } catch { return null; } },
-  set(value) { try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(value)); } catch { /* private mode: kept until reload */ } },
-  clear() { try { sessionStorage.removeItem(SESSION_KEY); } catch { /* nothing kept */ } },
+  get() {
+    try { return readStored(sessionStorage, SESSION_KEY) || readStored(localStorage, PASSKEY_SESSION_KEY); } catch { return null; }
+  },
+  set(value) {
+    try {
+      if (value?.kind === "passkey") { localStorage.setItem(PASSKEY_SESSION_KEY, JSON.stringify(value)); sessionStorage.removeItem(SESSION_KEY); }
+      else sessionStorage.setItem(SESSION_KEY, JSON.stringify(value));
+    } catch { /* private mode: kept until reload */ }
+  },
+  clear() { try { sessionStorage.removeItem(SESSION_KEY); localStorage.removeItem(PASSKEY_SESSION_KEY); } catch { /* nothing kept */ } },
 };
 
 export function newRequestId() {
@@ -19,7 +32,7 @@ export function newRequestId() {
   return `r-${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 14)}`;
 }
 
-async function request(method, path, body) {
+export async function request(method, path, body) {
   const token = staffSession.get()?.sessionToken;
   let res;
   try {
@@ -99,7 +112,7 @@ export const BLOCKER_TEXT = {
 export const ERROR_TEXT = {
   UNAVAILABLE: "発送管理は現在オフです。",
   EMAIL_REQUIRED: "メールアドレスを正しく入力してください。",
-  SIGN_IN_REQUIRED: "ログインしてください。", SESSION_EXPIRED: "ログインの有効期限（2時間）が過ぎたか、ログアウトされました。もう一度ログインしてください。",
+  SIGN_IN_REQUIRED: "ログインしてください。", SESSION_EXPIRED: "ログインの有効期限が過ぎたか、ログアウトされました。もう一度ログインしてください。",
   LOGIN_LINK_INVALID: "ログインリンクが正しくありません。もう一度メールを送信してください。",
   LOGIN_LINK_USED: "このログインリンクはすでに使われています。もう一度メールを送信してください。",
   LOGIN_LINK_EXPIRED: "ログインリンクの有効期限（15分）が過ぎました。もう一度メールを送信してください。",

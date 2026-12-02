@@ -134,6 +134,8 @@ export default function App() {
             <Route path="/admin/subscription-shipping" element={<SubscriptionShippingAdminPage />} />
             {/* The same staff page for every order (通常注文 and 定期便); the old address keeps working (sign-in links). */}
             <Route path="/admin/shipping" element={<SubscriptionShippingAdminPage />} />
+            {/* 管理画面 (2026-12-02): the same page, its short address (passkeys belong to coffee.ryuge.biz). */}
+            <Route path="/admin" element={<SubscriptionShippingAdminPage />} />
           </Route>
 
           <Route path="/checkout" element={<CheckoutPage lang={lang} />} />
