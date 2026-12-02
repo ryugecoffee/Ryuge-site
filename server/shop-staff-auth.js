@@ -47,7 +47,8 @@ function ownerConfigFrom(env = process.env) {
   const base = configFrom(env);
   const owner = normalize(env.SHOP_OWNER_EMAIL);
   const ownerKey = EMAIL_RE.test(owner) && base.staffKeys.has(sha(owner)) ? sha(owner) : null;
-  return { ...base, ownerKey, passkey: passkey.passkeyConfig(env) };
+  // ownerEmail stays on the server (the passkey notice mail); it is never put in an answer.
+  return { ...base, ownerKey, ownerEmail: ownerKey ? owner : null, passkey: passkey.passkeyConfig(env) };
 }
 
 async function takeAllowance(db, key, now) {
@@ -158,7 +159,7 @@ function createAuth({ getDb, sendMail, env = process.env, clock = Date.now, link
   router.get("/auth/security", guard, route((req) => passkey.security(ctx(req))));
   router.post("/auth/passkey/register/options", guard, route((req) => passkey.registrationOptions(ctx(req))));
   router.post("/auth/passkey/register", guard, route((req) => passkey.registerPasskey({ ...ctx(req), challengeId: req.body?.challengeId, response: req.body?.response,
-    name: req.body?.name })));
+    name: req.body?.name, sendMail, log })));
   router.delete("/auth/passkeys/:id", guard, route((req) => passkey.deletePasskey({ ...ctx(req), id: req.params.id })));
   router.post("/auth/sessions/revoke", guard, route((req) => passkey.revokeSessions({ ...ctx(req), scope: req.body?.scope })));
   return { router, guard };

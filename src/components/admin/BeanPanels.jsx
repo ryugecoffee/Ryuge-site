@@ -16,7 +16,9 @@ function useAction(onSignedOut, onDone) {
     const r = await call(id.current);
     if (r.status === 200) {
       id.current = null;
-      const warn = (r.body.warnings || []).includes("GREEN_NOT_COUNTED") ? "（生豆は未棚卸しのため、残量は記録していません）" : "";
+      const w = r.body.warnings || [];
+      const warn = w.includes("GREEN_NOT_COUNTED") ? "（生豆は未棚卸しのため、残量は記録していません）"
+        : w.includes("ROAST_BEFORE_COUNT") ? "（棚卸しより前の日付のため、生豆は減らしていません）" : "";
       setState({ busy: false, message: "", ok: (r.body.applied === false ? `${okText}（すでに登録済みでした）` : okText) + warn, code: "" });
       onDone?.(r.body);
       return r.body;
@@ -104,7 +106,7 @@ function QuickReport({ owner, reload, onSignedOut }) {
   }
   const p = parsed?.plan;
   const save = () => run((requestId) => (parsed.action === "roast"
-    ? beanApi.roast({ ...p, note: text, requestId }) : beanApi.usage({ beanId: p.beanId, date: p.date, kind: p.kind, grams: p.grams, note: text, requestId })), "記録しました。");
+    ? beanApi.roast({ ...p, note: text, requestId }) : beanApi.usage({ beanId: p.beanId, date: p.date, kind: p.kind, grams: p.grams, batch: p.batch, note: text, requestId })), "記録しました。");
   return (
     <form className="subm-card" onSubmit={check} aria-label="報告で記録">
       <h2>報告で記録</h2>
@@ -114,7 +116,7 @@ function QuickReport({ owner, reload, onSignedOut }) {
       {parsed && parsed.status !== "OK" && <p className="subm-alert" role="alert">{(parsed.reasons || []).map((c) => REASON_TEXT[c] || beanError(c)).join(" ")}</p>}
       {parsed?.status === "OK" && (
         <div className="subm-callout">
-          <strong>{parsed.action === "roast" ? "焙煎" : USAGE_TEXT[p.kind]}：{p.beanName}（{p.date}）</strong>
+          <strong>{parsed.action === "roast" ? "焙煎" : USAGE_TEXT[p.kind]}：{p.beanName}（{p.date}{p.batch ? `・${p.batch}回目` : ""}）</strong>
           {parsed.action === "roast"
             ? <p>焙煎前 {g(p.greenG)} → 焙煎後 {g(p.roastedG)}（減量 {g(parsed.figures.lossG)}・減量率 {parsed.figures.lossRatePct}%・歩留まり {parsed.figures.yieldPct}%）／店舗用 {g(p.storeG)}・オンライン用 {g(p.onlineG)}</p>
             : <p>店舗用の焙煎豆から {g(p.grams)}</p>}
@@ -128,20 +130,20 @@ function QuickReport({ owner, reload, onSignedOut }) {
 
 // ---- 生豆在庫 ---------------------------------------------------------------------------------------------------------
 export function GreenPanel({ data, owner, reload, onSignedOut }) {
-  const [f, setF] = useState({ beanId: "", kind: "count", grams: "", note: "" });
+  const [f, setF] = useState({ beanId: "", kind: "count", grams: "", note: "", date: jstToday() });
   const { state, run } = useAction(onSignedOut, () => { setF({ ...f, grams: "", note: "" }); reload(); });
   if (!data) return null;
   const submit = (e) => {
     e.preventDefault();
     const text = f.kind === "count" ? `${beanName(f.beanId)}の生豆を ${f.grams}g に棚卸しします` : `${f.grams}g の入荷を登録します`;
     if (!window.confirm(`${text}。よろしいですか？`)) return;
-    run((requestId) => beanApi.green({ beanId: f.beanId, kind: f.kind, grams: int(f.grams), note: f.note, requestId }), "登録しました。");
+    run((requestId) => beanApi.green({ beanId: f.beanId, kind: f.kind, grams: int(f.grams), note: f.note, ...(f.kind === "count" ? { date: f.date } : {}), requestId }), "登録しました。");
   };
   return (<>
     <section className="subm-card" aria-label="生豆在庫">
       <h2>生豆在庫</h2>
       <ul className="adm-rows">{data.beans.map((b) => <li key={b.beanId}><span>{b.name}</span><strong>{b.greenG === null ? "未棚卸し" : g(b.greenG)}</strong></li>)}</ul>
-      <p className="subm-note">「未棚卸し」の生豆も焙煎は記録できます（残量は不明のまま）。計量したら「棚卸し」で今の重量を登録すると、以後は焙煎のたびに自動で減り、足りない焙煎は登録できなくなります。</p>
+      <p className="subm-note">「未棚卸し」の生豆も焙煎は記録できます（残量は推測しません）。計量したら「棚卸し」で今の重量と計量日を登録すると、以後は焙煎のたびに自動で減り、足りない焙煎は登録できなくなります。計量日より前の焙煎は、棚卸しの数に含まれているため生豆を減らしません。その日の焙煎を記録してから計量してください。</p>
     </section>
     {owner ? (
       <form className="subm-card" onSubmit={submit} aria-label="入荷・棚卸し">
@@ -151,6 +153,7 @@ export function GreenPanel({ data, owner, reload, onSignedOut }) {
         </div>
         <div className="adm-grid">
           <BeanSelect beans={data.beans} value={f.beanId} onChange={(beanId) => setF({ ...f, beanId })} />
+          {f.kind === "count" && <DateField value={f.date} onChange={(date) => setF({ ...f, date })} />}
           <Grams label={f.kind === "count" ? "今の重量（g）" : "入荷した重量（g）"} value={f.grams} onChange={(grams) => setF({ ...f, grams })} />
           <Note value={f.note} onChange={(note) => setF({ ...f, note })} />
         </div>

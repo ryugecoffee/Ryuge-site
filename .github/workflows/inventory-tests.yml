@@ -129,6 +129,7 @@ on:
       # 豆の在庫台帳・焙煎記録・店舗使用、パスキー、管理画面 (2026-12-02)
       - 'server/bean-*'
       - 'server/shop-passkey*'
+      - 'server/approved-bean-records.js'
       - 'src/components/admin/**'
       - 'src/lib/shopAdmin.js'
       - 'src/lib/beanAdmin.js'
@@ -179,6 +180,7 @@ jobs:
           node --check server/bean-report.js
           node --check server/bean-registry.js
           node --check server/shop-passkey.js
+          node --check server/approved-bean-records.js
       - name: Install site dependencies
         run: npm ci
       - name: Install payment server dependencies
@@ -198,7 +200,7 @@ jobs:
           server/featured.js server/featured-stock.js src/productData.js api/coffee-concierge.js
           server/sale-status.js server/product-transfers.js src/components/ProductSalesPanel.jsx src/lib/saleState.js src/lib/seo.js
           src/components/StoreStory.jsx src/lib/siteLinks.js src/lib/storeAccess.js src/pages/AccessSection.jsx src/App.jsx
-          server/bean-stock.js server/bean-ops.js server/bean-report.js server/bean-registry.js server/shop-passkey.js
+          server/bean-stock.js server/bean-ops.js server/bean-report.js server/bean-registry.js server/shop-passkey.js server/approved-bean-records.js
           src/components/admin src/lib/shopAdmin.js src/lib/beanAdmin.js src/lib/subscriptionShippingAdmin.js
           server/*.test.js
       - name: Build site preview

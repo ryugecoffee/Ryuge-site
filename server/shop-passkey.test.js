@@ -30,15 +30,17 @@ function fakeDb() {
     delete: async () => { store.delete(`${name}/${id}`); },
   });
   const snap = (name, id) => ({ id, exists: store.has(`${name}/${id}`), data: () => store.get(`${name}/${id}`), ref: ref(name, id) });
+  const ms = (v) => (v instanceof Date ? v.getTime() : v);
+  const match = (x, op, v) => (op === "<" ? ms(x) < ms(v) : x === v);
   const query = (name, filters) => ({
-    where: (f, _op, v) => query(name, [...filters, [f, v]]),
+    where: (f, op, v) => query(name, [...filters, [f, op, v]]),
     limit: () => query(name, filters),
     get: async () => ({ docs: [...store.keys()].filter((k) => k.startsWith(`${name}/`)).map((k) => snap(name, k.slice(name.length + 1)))
-      .filter((s) => filters.every(([f, v]) => s.data()[f] === v)) }),
+      .filter((s) => filters.every(([f, op, v]) => match(s.data()[f], op, v))) }),
   });
   return {
     store,
-    collection: (name) => ({ doc: (id) => ref(name, id), where: (f, op, v) => query(name, [[f, v]]) }),
+    collection: (name) => ({ doc: (id) => ref(name, id), where: (f, op, v) => query(name, [[f, op, v]]) }),
     async runTransaction(fn) {
       const writes = [];
       const tx = { get: async (r) => r.get(), create: (r, v) => writes.push(() => r.create(v)), update: (r, v) => writes.push(() => r.update(v)),
@@ -202,4 +204,30 @@ test("review fixes: the owner's link opens on coffee.ryuge.biz; staff links keep
   }
   assert.match(sent[0].text, /https:\/\/coffee\.ryuge\.biz\/admin#login=/);
   assert.match(sent[1].text, /https:\/\/ryuge\.biz\/admin#login=/);
+});
+
+test("a new passkey is announced to the owner by mail; expired sign-in records are swept as sign-ins happen", async () => {
+  const db = fakeDb();
+  const dev = authenticator();
+  const mails = [];
+  const header = await emailSession(db, OWNER, T0);
+  const o = await passkey.registrationOptions(await ctx(db, header, T0));
+  await passkey.registerPasskey({ ...(await ctx(db, header, T0)), challengeId: o.challengeId, response: dev.register(o.options.challenge), name: "iPhone",
+    sendMail: async (m) => mails.push(m) });
+  assert.equal(mails.length, 1);
+  assert.equal(mails[0].to, OWNER);
+  assert.match(mails[0].text, /iPhone/);
+  // A mail failure never undoes the registration.
+  const dev2 = authenticator();
+  const header2 = await emailSession(db, OWNER, T0);
+  const o2 = await passkey.registrationOptions(await ctx(db, header2, T0));
+  const r = await passkey.registerPasskey({ ...(await ctx(db, header2, T0)), challengeId: o2.challengeId, response: dev2.register(o2.options.challenge),
+    sendMail: async () => { throw new Error("SMTP down"); }, log: { error() {} } });
+  assert.equal(r.registered, true);
+  // Unused challenges older than 5 minutes are gone after a later sign-in starts.
+  await passkey.loginOptions({ db, config: auth.ownerConfigFrom(ENV), now: T0 });
+  await passkey.loginOptions({ db, config: auth.ownerConfigFrom(ENV), now: T0 + 10 * 60000 });
+  const left = [...db.store.keys()].filter((k) => k.startsWith(`${passkey.CHALLENGES}/`));
+  assert.equal(left.length, 1, "only the newest, still valid challenge remains");
+  assert.equal(JSON.stringify(await passkey.security(await ctx(db, header, T0))).includes(OWNER), false);
 });

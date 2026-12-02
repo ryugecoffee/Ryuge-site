@@ -33,7 +33,9 @@ async function factoryStatus(db, { now = Date.now() } = {}) {
 // Codes that mean "not done, ask the CEO" rather than a broken request.
 const REFUSALS = new Set(["UNKNOWN_BEAN", "INVALID_DATE", "FUTURE_DATE", "DATE_TOO_OLD", "INVALID_GREEN_WEIGHT", "INVALID_ROASTED_WEIGHT", "INVALID_GRAMS",
   "ROASTED_NOT_LESS_THAN_GREEN", "LOSS_RATE_OUT_OF_RANGE", "INVALID_ALLOCATION", "ALLOCATION_MISMATCH", "INSUFFICIENT_STORE_STOCK", "INSUFFICIENT_ONLINE_STOCK",
-  "INSUFFICIENT_GREEN_STOCK", "DUPLICATE_SUSPECTED", "ONLINE_POOL_NOT_ALLOWED", "INVALID_USAGE_KIND", "INVALID_NOTE"]);
+  "INSUFFICIENT_GREEN_STOCK", "DUPLICATE_SUSPECTED", "ONLINE_POOL_NOT_ALLOWED", "INVALID_USAGE_KIND", "INVALID_NOTE", "INVALID_BATCH"]);
+// What ChatGPT tells the CEO when a report is refused as a possible double report.
+const DUPLICATE_HELP = "同じ日・同じ銘柄・同じ重量の記録がすでにあります。別の焙煎（使用）なら「2回目」のように回数を付けて報告してください。同じ報告の再送なら、記録済みです。";
 
 // text: the CEO's own words; requestId: a UUID chosen by Factory for this report (resent: the first answer).
 // dryRun: only what would be recorded.
@@ -60,7 +62,8 @@ async function factoryReport(db, { text, requestId, dryRun }, { env, now = Date.
     return { status: "RECORDED", action: parsed.action, plan: { ...plan, ...figures }, ...result };
   } catch (error) {
     if (error instanceof beans.BeanStockError && (REFUSALS.has(error.code) || error.code === "REQUEST_ID_CONFLICT")) {
-      return { status: "REFUSED", reason: error.code, detail: error.detail, action: parsed.action, plan: { ...plan, ...figures }, applied: false };
+      return { status: "REFUSED", reason: error.code, detail: error.detail, action: parsed.action, plan: { ...plan, ...figures }, applied: false,
+        ...(error.code === "DUPLICATE_SUSPECTED" ? { message: DUPLICATE_HELP } : {}) };
     }
     throw error;
   }
@@ -89,13 +92,13 @@ function addRoutes(router, { getDb, clock = Date.now, log = console, env = proce
   router.get("/beans/roasts", handle((_b, req) => beans.roasts(getDb(), { limit: Number(req.query.limit) || 50 }).then((roasts) => ({ roasts }))));
   router.get("/beans/ledger", handle((_b, req) => beans.ledger(getDb(), { limit: Number(req.query.limit) || 100, beanId: req.query.beanId || null }).then((entries) => ({ entries }))));
   router.post("/beans/roasts", handle((b, req) => beans.recordRoast(getDb(), { beanId: b.beanId, date: b.date, greenG: b.greenG, roastedG: b.roastedG,
-    storeG: b.storeG, onlineG: b.onlineG, note: b.note }, opts(b, req, { confirmDuplicate: b.confirmDuplicate === true })), { owner: true }));
+    storeG: b.storeG, onlineG: b.onlineG, note: b.note, batch: b.batch }, opts(b, req, { confirmDuplicate: b.confirmDuplicate === true })), { owner: true }));
   router.post("/beans/roasts/correct", handle((b, req) => beans.correctRoast(getDb(), { roastId: b.roastId, void: b.void === true, date: b.date, greenG: b.greenG,
     roastedG: b.roastedG, storeG: b.storeG, onlineG: b.onlineG, note: b.note, reason: b.reason }, opts(b, req)), { owner: true }));
-  router.post("/beans/usage", handle((b, req) => beans.recordUsage(getDb(), { beanId: b.beanId, date: b.date, kind: b.kind, grams: b.grams, pool: b.pool, note: b.note },
+  router.post("/beans/usage", handle((b, req) => beans.recordUsage(getDb(), { beanId: b.beanId, date: b.date, kind: b.kind, grams: b.grams, pool: b.pool, note: b.note, batch: b.batch },
     opts(b, req, { allowOnline: true, confirmDuplicate: b.confirmDuplicate === true })), { owner: true }));
   router.post("/beans/transfer", handle((b, req) => beans.transfer(getDb(), { beanId: b.beanId, from: b.from, to: b.to, grams: b.grams, note: b.note }, opts(b, req)), { owner: true }));
-  router.post("/beans/green", handle((b, req) => beans.green(getDb(), { beanId: b.beanId, kind: b.kind, grams: b.grams, note: b.note }, opts(b, req)), { owner: true }));
+  router.post("/beans/green", handle((b, req) => beans.green(getDb(), { beanId: b.beanId, kind: b.kind, grams: b.grams, note: b.note, date: b.date }, opts(b, req)), { owner: true }));
   router.post("/beans/pack", handle((b, req) => beans.pack(getDb(), { beanId: b.beanId, sku: b.sku, bags: b.bags }, opts(b, req)), { owner: true }));
   // A report typed on the page, read the same way as from ChatGPT (preview only; the page then records it with its form).
   router.post("/beans/interpret", handle((b) => {

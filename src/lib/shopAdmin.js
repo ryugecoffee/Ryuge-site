@@ -76,7 +76,7 @@ export const REASON_TEXT = {
   UNKNOWN_BEAN: "銘柄を特定できません（登録された銘柄名で書いてください）。", AMBIGUOUS_BEAN: "銘柄が複数含まれています。", UNKNOWN_ACTION: "焙煎か、店舗での使用・試飲・廃棄かが分かりません。",
   AMBIGUOUS_ACTION: "焙煎と使用の両方が含まれています。1件ずつ報告してください。", NEEDS_WEIGHTS: "重量（焙煎は焙煎前・焙煎後の2つ、使用は1つ、g または kg の整数）が読み取れません。",
   NEEDS_ALLOCATION: "用途（全量店舗用・全量オンライン用・店舗用◯g／オンライン用◯g）を書いてください。", UNSUPPORTED: "在庫移動・袋詰め・入荷・訂正は、管理画面のフォームで行ってください。",
-  INVALID_DATE: "日付が読み取れません。", INVALID_TEXT: "報告の文が空か、長すぎます（300文字まで）。", ONLINE_POOL_NOT_ALLOWED: "報告ではオンライン販売用の在庫は減らせません。",
+  INVALID_DATE: "日付が読み取れません。", NEEDS_BATCH_NUMBER: "同じ日の同じ重量の2回目以降は「2回目」のように回数を書いてください。", INVALID_TEXT: "報告の文が空か、長すぎます（300文字まで）。", ONLINE_POOL_NOT_ALLOWED: "報告ではオンライン販売用の在庫は減らせません。",
 };
 export const BEAN_ERROR_TEXT = {
   OWNER_ONLY: "この操作は CEO だけができます。", UNKNOWN_BEAN: "銘柄を選んでください。", INVALID_DATE: "日付を正しく入力してください。", FUTURE_DATE: "未来の日付は登録できません。",
@@ -85,12 +85,12 @@ export const BEAN_ERROR_TEXT = {
   LOSS_RATE_OUT_OF_RANGE: "減量率が 8〜30% の範囲外です。重量を確認してください。", INVALID_ALLOCATION: "振り分けを整数（g）で入力してください。",
   ALLOCATION_MISMATCH: "店舗用とオンライン用の合計が、焙煎後の重量と一致しません。", INSUFFICIENT_STORE_STOCK: "店舗用の在庫が足りません。",
   INSUFFICIENT_ONLINE_STOCK: "オンライン販売用（袋詰め前）の在庫が足りません。", INSUFFICIENT_GREEN_STOCK: "生豆の在庫が足りません。棚卸しの数を確認してください。",
-  DUPLICATE_SUSPECTED: "同じ内容の記録がすでにあります（二重登録の疑い）。本当に別の記録なら「同じ内容でも登録する」にチェックしてください。",
+  DUPLICATE_SUSPECTED: "同じ内容の記録がすでにあります（二重登録の疑い）。本当に別の焙煎・使用なら「同じ内容でも登録する」にチェックするか、報告に「2回目」と書いてください。",
   GREEN_COUNT_FIRST: "この生豆はまだ棚卸しされていません。先に「棚卸し」で今の重量を登録してください。", NOT_PACKABLE: "この商品は、ここでは袋詰めできません（ロット・移管・おすすめ枠の商品は従来の手順で）。",
   INVALID_BAGS: "袋数は1〜200の整数で入力してください。", NO_STOCK_RECORD: "この商品の在庫記録がありません。", INVALID_INVENTORY_STATE: "在庫の記録が正しくないため登録できません。",
   REASON_REQUIRED: "訂正の理由を入力してください。", ROAST_VOIDED: "取り消し済みの焙煎記録です。", UNKNOWN_ROAST: "焙煎記録が見つかりません。", INVALID_NOTE: "備考は500文字までです。",
   INVALID_POOL: "移動元と移動先を選んでください。", ONLINE_POOL_NOT_ALLOWED: "オンライン販売用からは廃棄だけ記録できます。", REQUEST_ID_CONFLICT: "操作が重なりました。画面を更新してください。",
-  INVALID_USAGE_KIND: "種類を選んでください。",
+  INVALID_USAGE_KIND: "種類を選んでください。", INVALID_BATCH: "回数は1〜20で指定してください。",
   // Passkeys.
   REAUTH_REQUIRED: "パスキーの登録は、メールのログインリンクでログインしてから15分以内に行ってください（本人確認のため）。",
   PASSKEY_NOT_VERIFIED: "パスキーを確認できませんでした。もう一度お試しください。", PASSKEY_UNKNOWN: "このパスキーは登録されていません。メールのログインリンクでログインしてください。",

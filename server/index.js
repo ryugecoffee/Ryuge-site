@@ -510,6 +510,18 @@ if (INVENTORY_ENABLED) {
       .catch((error) => console.error("Product stock transfer (top-up) failed:", error.message));
   }, 5 * 60 * 1000).unref?.();
 }
+// Roasts approved in the pull request that added the bean ledger (server/approved-bean-records.js): recorded once after the
+// deploy, independent of the inventory switch (grams for the shop only; never the bags on sale). Retried a few times.
+{
+  const approvedRoasts = require("./approved-bean-records");
+  const applyRoasts = (attempt) => approvedRoasts.applyApprovedRoasts(db)
+    .then((results) => console.log("Approved roasts:", JSON.stringify(results)))
+    .catch((error) => {
+      console.error("Approved roasts failed:", String(error?.message || "").slice(0, 120));
+      if (attempt < 5) setTimeout(() => applyRoasts(attempt + 1), 60 * 1000).unref?.();
+    });
+  setTimeout(() => applyRoasts(1), 8 * 1000).unref?.();
+}
 // Factory notices: shipping deadlines (due today/tomorrow, or past) and the retry of unsent notices, every 30 minutes.
 if (FACTORY_NOTIFY_ON) setInterval(() => factoryNotice(() => storeEvents.sweep(db)), 30 * 60 * 1000).unref?.();
 

@@ -10,7 +10,13 @@
 //   beanOps/{requestId}    the request id of every change: sent again it answers the first result and changes nothing;
 //                          reused for different content it is refused (REQUEST_ID_CONFLICT)
 //   beanDupKeys/{sha}      the same roast (date, bean, green, roasted) or the same usage within 30 minutes is refused as a
-//                          suspected double report (DUPLICATE_SUSPECTED) unless the CEO confirms it on the admin page
+//                          suspected double report (DUPLICATE_SUSPECTED), unless it is numbered (batch: 「2回目」, a
+//                          legitimate second roast of the same weights that day) or the CEO confirms it on the admin page.
+//                          A numbered report is refused once that many are recorded, so resending 「2回目」 never adds a third.
+//
+// The green-bean count (棚卸し) is the truth at its date: a roast dated before the count takes nothing off green (the
+// count already reflects it), and a correction or void of a record made before a later count moves no green either.
+// Until the first count, green is unknown (null) and never guessed.
 //
 // Every change is one Firestore transaction: the stock, the roast record, the ledger entry and the request id are written
 // together or not at all, after every check. Nothing ever goes below zero. A green-bean count that was never taken
@@ -44,7 +50,8 @@ const MAX_NOTE = 500;
 const MAX_PACK_BAGS = 200;
 const REQUEST_RE = /^[A-Za-z0-9_-]{12,100}$/;
 const ROAST_ID_RE = /^roast_[a-f0-9]{24}$/;
-const ACTOR_RE = /^(shop-staff:[a-f0-9]{6,64}|factory-chatgpt:[0-9a-f-]{36})$/;
+const ACTOR_RE = /^(shop-staff:[a-f0-9]{6,64}|factory-chatgpt:[0-9a-f-]{36}|approved:[a-z0-9-]{3,60})$/;
+const MAX_BATCH = 20;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 class BeanStockError extends Error {
@@ -98,7 +105,8 @@ function checkRoast({ greenG, roastedG, storeG, onlineG }) {
 const stockRef = (db, beanId) => db.collection(STOCK).doc(beanId);
 const counts = (snap) => {
   const d = snap && snap.exists ? snap.data() || {} : {};
-  return { greenG: Number.isSafeInteger(d.greenG) && d.greenG >= 0 ? d.greenG : null, storeG: grams(d.storeG), onlineG: grams(d.onlineG) };
+  return { greenG: Number.isSafeInteger(d.greenG) && d.greenG >= 0 ? d.greenG : null, storeG: grams(d.storeG), onlineG: grams(d.onlineG),
+    greenCountDate: DATE_RE.test(String(d.greenCountDate || "")) ? d.greenCountDate : null, greenCountedAt: Number.isSafeInteger(d.greenCountedAt) ? d.greenCountedAt : null };
 };
 
 // Applies a change to counts; refuses anything that would go below zero. Green: null (not counted) stays null.
@@ -154,6 +162,13 @@ const roastsOfKey = (snap) => {
   return d.active && d.roastId ? [d.roastId] : [];
 };
 const dupRef = (db, parts) => db.collection(DUP_KEYS).doc(dupId(parts));
+const validBatch = (v) => (v === undefined || v === null ? null : Number.isSafeInteger(v) && v >= 1 && v <= MAX_BATCH ? v : fail("INVALID_BATCH"));
+// Whether one more record with the same content may go in: numbered (batch N): only while fewer than N are recorded;
+// unnumbered: only the first, unless the CEO confirmed it on the admin page.
+function allowRepeat(existing, batch, confirmDuplicate, detail) {
+  if (batch !== null) { if (existing >= batch) fail("DUPLICATE_SUSPECTED", 409, { ...detail, recorded: existing, batch }); return; }
+  if (existing > 0 && !confirmDuplicate) fail("DUPLICATE_SUSPECTED", 409, { ...detail, recorded: existing, hint: "BATCH_NUMBER" });
+}
 
 // ---- 焙煎記録 ----------------------------------------------------------------------------------------------------
 // maxAgeDays: how far back a date may be (Factory reports: 14 days; the admin page: a year).
@@ -165,21 +180,26 @@ async function recordRoast(db, input, { requestId, actor, channel, now = Date.no
   checkRoast({ greenG, roastedG, storeG, onlineG });
   const note = validNote(input.note);
   const sourceText = input.sourceText ? validNote(input.sourceText) : "";
+  const batch = validBatch(input.batch);
   const roastId = `roast_${sha(`roast|${ctx.requestId}`).slice(0, 24)}`;
   const roastRef = db.collection(ROASTS).doc(roastId);
   const keyRef = dupRef(db, ["roast", date, beanId, greenG, roastedG]);
-  const digest = digestOf({ beanId, date, greenG, roastedG, storeG, onlineG, note });
+  const digest = digestOf({ beanId, date, greenG, roastedG, storeG, onlineG, note, batch });
   return runOp(db, { op: "roast", ctx, digest, beanId, now, extraReads: async (tx) => ({ key: await tx.get(keyRef) }) }, ({ before, extra }) => {
     const existing = roastsOfKey(extra.key);
-    if (existing.length && !confirmDuplicate) fail("DUPLICATE_SUSPECTED", 409, { roastId: existing[0] });
+    allowRepeat(existing.length, batch, confirmDuplicate, { roastId: existing[0] || null });
     const figures = roastFigures(greenG, roastedG);
-    const warnings = before.greenG === null ? ["GREEN_NOT_COUNTED"] : [];
+    // Green is taken off only when counted, and only for a roast on or after the count's date (the count already holds
+    // the roasts before it). Never a guess: otherwise the roast is recorded and green stays as it is.
+    const beforeCount = before.greenG !== null && before.greenCountDate !== null && date < before.greenCountDate;
+    const greenTracked = before.greenG !== null && !beforeCount;
+    const warnings = before.greenG === null ? ["GREEN_NOT_COUNTED"] : beforeCount ? ["ROAST_BEFORE_COUNT"] : [];
     return {
-      change: { greenG: -greenG, storeG, onlineG }, refId: roastId, kind: "roast", date, note,
-      ledger: { greenTracked: before.greenG !== null, ...(sourceText ? { sourceText } : {}) }, warnings,
+      change: { greenG: greenTracked ? -greenG : 0, storeG, onlineG }, refId: roastId, kind: "roast", date, note,
+      ledger: { greenTracked, ...(batch ? { batch } : {}), ...(sourceText ? { sourceText } : {}) }, warnings,
       writes: (tx, at) => {
         tx.create(roastRef, { roastId, beanId, beanName: BEANS[beanId].name, date, greenG, roastedG, ...figures, storeG, onlineG, note,
-          ...(sourceText ? { sourceText } : {}), status: "active", greenTracked: before.greenG !== null, revisions: [],
+          ...(sourceText ? { sourceText } : {}), ...(batch ? { batch } : {}), status: "active", greenTracked, revisions: [],
           createdAt: at, createdBy: ctx.actor, channel: ctx.channel, requestId: ctx.requestId });
         tx.set(keyRef, { roastIds: [...existing, roastId], at });
       },
@@ -214,7 +234,7 @@ async function correctRoast(db, input, { requestId, actor, channel, now = Date.n
       const oldKeyRef = db.collection(DUP_KEYS).doc(oldKeyId);
       const [oldKey, newKey] = await Promise.all([tx.get(oldKeyRef), newKeyRef && newKeyId !== oldKeyId ? tx.get(newKeyRef) : null]);
       return { roast, oldKeyId, oldKeyRef, oldKey, newKey };
-    } }, ({ extra }) => {
+    } }, ({ before, extra }) => {
     const r = extra.roast.data() || {};
     if (r.status !== "active") fail("ROAST_VOIDED", 409);
     if (r.beanId !== beanId) fail("UNKNOWN_ROAST", 404);
@@ -224,7 +244,10 @@ async function correctRoast(db, input, { requestId, actor, channel, now = Date.n
     const newRoasts = roastsOfKey(extra.newKey);
     if (next && !sameKey && newRoasts.length) fail("DUPLICATE_SUSPECTED", 409, { roastId: newRoasts[0] });
     // A roast recorded before the green beans were counted never took grams off them: its correction moves none either.
-    const change = { greenG: r.greenTracked === false ? 0 : was.greenG - now_.greenG, storeG: now_.storeG - was.storeG, onlineG: now_.onlineG - was.onlineG };
+    // A later count (棚卸し) is the truth for green: a record made before it moves no green when corrected or voided.
+    const countedSince = before.greenCountedAt !== null && before.greenCountedAt > toMs(r.createdAt);
+    const greenMoves = r.greenTracked !== false && !countedSince;
+    const change = { greenG: greenMoves ? was.greenG - now_.greenG : 0, storeG: now_.storeG - was.storeG, onlineG: now_.onlineG - was.onlineG };
     return {
       change, refId: input.roastId, kind: voiding ? "roast_void" : "roast_correct", date: now_.date, note: reason,
       ledger: { was, now: next },
@@ -254,16 +277,18 @@ async function recordUsage(db, input, { requestId, actor, channel, now = Date.no
   const g = validGrams(input.grams);
   const note = validNote(input.note);
   const sourceText = input.sourceText ? validNote(input.sourceText) : "";
+  const batch = validBatch(input.batch);
   const keyRef = dupRef(db, ["usage", date, beanId, input.kind, pool, g]);
-  const digest = digestOf({ beanId, date, kind: input.kind, pool, g, note });
+  const digest = digestOf({ beanId, date, kind: input.kind, pool, g, note, batch });
   return runOp(db, { op: "usage", ctx, digest, beanId, now, extraReads: async (tx) => ({ key: await tx.get(keyRef) }) }, ({ extra }) => {
-    const last = extra.key.exists ? extra.key.data()?.at : null;
-    const lastMs = last?.toMillis ? last.toMillis() : last instanceof Date ? last.getTime() : null;
-    if (lastMs !== null && now - lastMs < DUP_WINDOW_MS && !confirmDuplicate) fail("DUPLICATE_SUSPECTED", 409);
+    // The same usage within 30 minutes: the times kept on the key (the earlier shape kept only the last one).
+    const d = extra.key.exists ? extra.key.data() || {} : {};
+    const times = (Array.isArray(d.times) ? d.times : d.at ? [toMs(d.at)] : []).filter((t) => Number.isFinite(t) && now - t < DUP_WINDOW_MS);
+    allowRepeat(times.length, batch, confirmDuplicate, {});
     return {
       change: pool === "store" ? { storeG: -g } : { onlineG: -g }, kind: input.kind, date, note,
-      ledger: { pool, grams: g, ...(sourceText ? { sourceText } : {}) },
-      writes: (tx, at) => tx.set(keyRef, { at }),
+      ledger: { pool, grams: g, ...(batch ? { batch } : {}), ...(sourceText ? { sourceText } : {}) },
+      writes: (tx, at) => tx.set(keyRef, { times: [...times, now].slice(-MAX_BATCH), at }),
       result: { date, kind: input.kind, pool, grams: g },
     };
   });
@@ -287,21 +312,24 @@ async function transfer(db, input, { requestId, actor, channel, now = Date.now()
 // ---- 生豆：入荷・棚卸し ---------------------------------------------------------------------------------------------
 // receive: adds to a counted balance (a bean never counted must be counted first: its true balance is unknown).
 // count: sets the balance to what was weighed; the difference is recorded.
+// count: date = the day it was weighed (today unless given; record that day's roasts first). Roasts dated before it take
+// nothing off green afterwards.
 async function green(db, input, { requestId, actor, channel, now = Date.now() } = {}) {
   const ctx = context({ requestId, actor, channel });
   const beanId = validBean(input.beanId);
   if (!["receive", "count"].includes(input.kind)) fail("INVALID_GREEN_KIND");
   const g = validGrams(input.grams, "INVALID_GRAMS", input.kind === "count" ? 0 : 1);
   const note = validNote(input.note);
-  const digest = digestOf({ beanId, kind: input.kind, g, note });
+  const countDate = input.kind === "count" ? validDate(input.date === undefined || input.date === "" ? jstDay(now) : input.date, now, 30) : null;
+  const digest = digestOf({ beanId, kind: input.kind, g, note, countDate });
   return runOp(db, { op: "green", ctx, digest, beanId, now }, ({ before }) => {
     if (input.kind === "receive" && before.greenG === null) fail("GREEN_COUNT_FIRST", 409);
     return {
       // A count sets the balance (a bean never counted starts here): afterPatch, the change records the difference.
       change: input.kind === "receive" ? { greenG: g } : { greenG: before.greenG === null ? 0 : g - before.greenG },
       kind: `green_${input.kind}`, note, date: jstDay(now), ledger: { grams: g },
-      afterPatch: input.kind === "count" ? { greenG: g } : null,
-      result: { kind: input.kind, grams: g },
+      afterPatch: input.kind === "count" ? { greenG: g, greenCountDate: countDate, greenCountedAt: now } : null,
+      result: { kind: input.kind, grams: g, ...(countDate ? { countDate } : {}) },
     };
   });
 }
@@ -368,6 +396,6 @@ async function roasts(db, { limit = 50 } = {}) {
 }
 
 module.exports = {
-  STOCK, ROASTS, LEDGER, OPS, DUP_KEYS, LOSS_RANGE, USAGE_KINDS, POOLS, MAX_GRAMS, DUP_WINDOW_MS, BeanStockError, jstDay, addDays, roastFigures, checkRoast,
+  STOCK, ROASTS, LEDGER, OPS, DUP_KEYS, MAX_BATCH, LOSS_RANGE, USAGE_KINDS, POOLS, MAX_GRAMS, DUP_WINDOW_MS, BeanStockError, jstDay, addDays, roastFigures, checkRoast,
   recordRoast, correctRoast, recordUsage, transfer, green, pack, beansOverview, ledger, roasts,
 };
