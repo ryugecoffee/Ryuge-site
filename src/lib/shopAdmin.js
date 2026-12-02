@@ -90,7 +90,7 @@ export const BEAN_ERROR_TEXT = {
   INVALID_BAGS: "袋数は1〜200の整数で入力してください。", NO_STOCK_RECORD: "この商品の在庫記録がありません。", INVALID_INVENTORY_STATE: "在庫の記録が正しくないため登録できません。",
   REASON_REQUIRED: "訂正の理由を入力してください。", ROAST_VOIDED: "取り消し済みの焙煎記録です。", UNKNOWN_ROAST: "焙煎記録が見つかりません。", INVALID_NOTE: "備考は500文字までです。",
   INVALID_POOL: "移動元と移動先を選んでください。", ONLINE_POOL_NOT_ALLOWED: "オンライン販売用からは廃棄だけ記録できます。", REQUEST_ID_CONFLICT: "操作が重なりました。画面を更新してください。",
-  INVALID_USAGE_KIND: "種類を選んでください。", INVALID_BATCH: "回数は1〜20で指定してください。",
+  INVALID_USAGE_KIND: "種類を選んでください。", COUNT_DATE_TODAY_ONLY: "棚卸しは今日の重量で登録してください。", INVALID_BATCH: "回数は1〜20で指定してください。",
   // Passkeys.
   REAUTH_REQUIRED: "パスキーの登録は、メールのログインリンクでログインしてから15分以内に行ってください（本人確認のため）。",
   PASSKEY_NOT_VERIFIED: "パスキーを確認できませんでした。もう一度お試しください。", PASSKEY_UNKNOWN: "このパスキーは登録されていません。メールのログインリンクでログインしてください。",

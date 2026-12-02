@@ -16,19 +16,28 @@ const APPROVED_ROASTS = Object.freeze([
   }),
 ]);
 
+// beanApprovedRecords/{id}: the entry is settled (recorded, or skipped because it was already recorded another way) and is
+// never looked at again, even if that other record is voided later (voiding it is the CEO's own correction).
+const DONE = "beanApprovedRecords";
+
 async function applyApprovedRoasts(db, { entries = APPROVED_ROASTS, now = Date.now() } = {}) {
   const results = [];
   for (const e of entries) {
+    const doneRef = db.collection(DONE).doc(e.id);
+    if ((await doneRef.get()).exists) { results.push({ id: e.id, applied: false, reason: "SETTLED" }); continue; }
+    let result;
     try {
       const r = await beans.recordRoast(db, e.roast, { requestId: `approved-roast-${e.id}`, actor: `approved:${e.id}`.slice(0, 69), channel: "approved-record",
         now, maxAgeDays: 3660 });
-      results.push({ id: e.id, applied: r.applied, roastId: r.roastId });
+      result = { id: e.id, applied: r.applied, roastId: r.roastId };
     } catch (error) {
-      if (error instanceof beans.BeanStockError && error.code === "DUPLICATE_SUSPECTED") results.push({ id: e.id, applied: false, reason: "ALREADY_RECORDED" });
-      else throw error;
+      if (!(error instanceof beans.BeanStockError && error.code === "DUPLICATE_SUSPECTED")) throw error;
+      result = { id: e.id, applied: false, reason: "ALREADY_RECORDED", roastId: error.detail?.roastId || null };
     }
+    await doneRef.set({ ...result, at: new Date(now) });
+    results.push(result);
   }
   return results;
 }
 
-module.exports = { APPROVED_ROASTS, applyApprovedRoasts };
+module.exports = { APPROVED_ROASTS, DONE, applyApprovedRoasts };

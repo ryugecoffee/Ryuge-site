@@ -18,7 +18,8 @@ function useAction(onSignedOut, onDone) {
       id.current = null;
       const w = r.body.warnings || [];
       const warn = w.includes("GREEN_NOT_COUNTED") ? "（生豆は未棚卸しのため、残量は記録していません）"
-        : w.includes("ROAST_BEFORE_COUNT") ? "（棚卸しより前の日付のため、生豆は減らしていません）" : "";
+        : w.includes("ROAST_BEFORE_COUNT") ? "（棚卸しより前の日付のため、生豆は減らしていません）"
+          : w.includes("SAME_DAY_AS_COUNT") ? "（棚卸しと同じ日の焙煎として生豆を減らしました。棚卸しの前の焙煎だった場合は訂正してください）" : "";
       setState({ busy: false, message: "", ok: (r.body.applied === false ? `${okText}（すでに登録済みでした）` : okText) + warn, code: "" });
       onDone?.(r.body);
       return r.body;
@@ -130,20 +131,20 @@ function QuickReport({ owner, reload, onSignedOut }) {
 
 // ---- 生豆在庫 ---------------------------------------------------------------------------------------------------------
 export function GreenPanel({ data, owner, reload, onSignedOut }) {
-  const [f, setF] = useState({ beanId: "", kind: "count", grams: "", note: "", date: jstToday() });
+  const [f, setF] = useState({ beanId: "", kind: "count", grams: "", note: "" });
   const { state, run } = useAction(onSignedOut, () => { setF({ ...f, grams: "", note: "" }); reload(); });
   if (!data) return null;
   const submit = (e) => {
     e.preventDefault();
     const text = f.kind === "count" ? `${beanName(f.beanId)}の生豆を ${f.grams}g に棚卸しします` : `${f.grams}g の入荷を登録します`;
     if (!window.confirm(`${text}。よろしいですか？`)) return;
-    run((requestId) => beanApi.green({ beanId: f.beanId, kind: f.kind, grams: int(f.grams), note: f.note, ...(f.kind === "count" ? { date: f.date } : {}), requestId }), "登録しました。");
+    run((requestId) => beanApi.green({ beanId: f.beanId, kind: f.kind, grams: int(f.grams), note: f.note, requestId }), "登録しました。");
   };
   return (<>
     <section className="subm-card" aria-label="生豆在庫">
       <h2>生豆在庫</h2>
       <ul className="adm-rows">{data.beans.map((b) => <li key={b.beanId}><span>{b.name}</span><strong>{b.greenG === null ? "未棚卸し" : g(b.greenG)}</strong></li>)}</ul>
-      <p className="subm-note">「未棚卸し」の生豆も焙煎は記録できます（残量は推測しません）。計量したら「棚卸し」で今の重量と計量日を登録すると、以後は焙煎のたびに自動で減り、足りない焙煎は登録できなくなります。計量日より前の焙煎は、棚卸しの数に含まれているため生豆を減らしません。その日の焙煎を記録してから計量してください。</p>
+      <p className="subm-note">「未棚卸し」の生豆も焙煎は記録できます（残量は推測しません）。計量したら「棚卸し」で今日の重量を登録すると、以後は焙煎のたびに自動で減り、足りない焙煎は登録できなくなります。今日より前の焙煎は棚卸しの数に含まれるため、あとから記録しても生豆を減らしません。今日の焙煎は、記録してから計量してください。</p>
     </section>
     {owner ? (
       <form className="subm-card" onSubmit={submit} aria-label="入荷・棚卸し">
@@ -153,7 +154,6 @@ export function GreenPanel({ data, owner, reload, onSignedOut }) {
         </div>
         <div className="adm-grid">
           <BeanSelect beans={data.beans} value={f.beanId} onChange={(beanId) => setF({ ...f, beanId })} />
-          {f.kind === "count" && <DateField value={f.date} onChange={(date) => setF({ ...f, date })} />}
           <Grams label={f.kind === "count" ? "今の重量（g）" : "入荷した重量（g）"} value={f.grams} onChange={(grams) => setF({ ...f, grams })} />
           <Note value={f.note} onChange={(note) => setF({ ...f, note })} />
         </div>
