@@ -32,7 +32,7 @@ const normalize = (email) => String(email || "").trim().toLowerCase();
 function configFrom(env = process.env) {
   const staff = String(env.SHOP_STAFF_EMAILS || "").split(",").map(normalize).filter((e) => EMAIL_RE.test(e));
   return { enabled: env.COFFEE_SUBSCRIPTION_FULFILLMENT_ENABLED === "true" && staff.length > 0, staffKeys: new Set(staff.map(sha)),
-    siteUrl: String(env.SITE_URL || "https://ryuge.biz").replace(/\/+$/, "") };
+    siteUrl: String(env.SITE_URL || "https://coffee.ryuge.biz").replace(/\/+$/, "") };
 }
 
 async function takeAllowance(db, key, now) {
