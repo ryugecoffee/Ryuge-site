@@ -83,11 +83,11 @@ function authenticator(rpId = "coffee.ryuge.biz") {
 async function emailSession(db, email, now, env = ENV) {
   const token = crypto.randomBytes(32).toString("base64url");
   await db.collection(auth.LOGINS).doc(sha(token)).create({ staffKey: sha(email), expiresAt: new Date(now + 60000), usedAt: null, createdAt: new Date(now) });
-  const s = await auth.startSession({ db, config: auth.configFrom(env), token, now });
+  const s = await auth.startSession({ db, config: auth.ownerConfigFrom(env), token, now });
   return `Bearer ${s.sessionToken}`;
 }
-const who = (db, header, now, env = ENV) => auth.authenticate({ db, config: auth.configFrom(env), header, now });
-const ctx = async (db, header, now, env = ENV) => ({ db, config: auth.configFrom(env), sessions: auth.SESSIONS, staff: await who(db, header, now, env), now });
+const who = (db, header, now, env = ENV) => auth.authenticate({ db, config: auth.ownerConfigFrom(env), header, now });
+const ctx = async (db, header, now, env = ENV) => ({ db, config: auth.ownerConfigFrom(env), sessions: auth.SESSIONS, staff: await who(db, header, now, env), now });
 
 async function registerOwner(db, dev, now = T0) {
   const header = await emailSession(db, OWNER, now);
@@ -96,18 +96,18 @@ async function registerOwner(db, dev, now = T0) {
   return header;
 }
 async function signIn(db, dev, now, opts) {
-  const o = await passkey.loginOptions({ db, config: auth.configFrom(ENV), now });
-  return passkey.login({ db, config: auth.configFrom(ENV), sessions: auth.SESSIONS, challengeId: o.challengeId, response: dev.login(o.options.challenge, opts), now });
+  const o = await passkey.loginOptions({ db, config: auth.ownerConfigFrom(ENV), now });
+  return passkey.login({ db, config: auth.ownerConfigFrom(ENV), sessions: auth.SESSIONS, challengeId: o.challengeId, response: dev.login(o.options.challenge, opts), now });
 }
 
 test("config: the owner must be a listed staff member; relying party coffee.ryuge.biz", () => {
-  const c = auth.configFrom(ENV);
+  const c = auth.ownerConfigFrom(ENV);
   assert.equal(c.ownerKey, sha(OWNER));
   assert.deepEqual(c.passkey, { rpId: "coffee.ryuge.biz", origins: ["https://coffee.ryuge.biz"] });
-  assert.equal(auth.configFrom({ ...ENV, SHOP_OWNER_EMAIL: "other@example.com" }).ownerKey, null);
-  assert.equal(auth.configFrom({ ...ENV, SHOP_OWNER_EMAIL: "" }).ownerKey, null);
+  assert.equal(auth.ownerConfigFrom({ ...ENV, SHOP_OWNER_EMAIL: "other@example.com" }).ownerKey, null);
+  assert.equal(auth.ownerConfigFrom({ ...ENV, SHOP_OWNER_EMAIL: "" }).ownerKey, null);
   // An http origin other than localhost is never accepted.
-  assert.deepEqual(auth.configFrom({ ...ENV, PASSKEY_ORIGINS: "http://evil.example,https://coffee.ryuge.biz" }).passkey.origins, ["https://coffee.ryuge.biz"]);
+  assert.deepEqual(auth.ownerConfigFrom({ ...ENV, PASSKEY_ORIGINS: "http://evil.example,https://coffee.ryuge.biz" }).passkey.origins, ["https://coffee.ryuge.biz"]);
 });
 
 test("registration: owner only, from a mailed-link session under 15 minutes old", async () => {
@@ -140,13 +140,13 @@ test("sign-in: a 30-day owner session, kept after the tab closes; challenges are
   assert.deepEqual([me.owner, me.kind], [true, "passkey"]);
   await assert.rejects(who(db, `Bearer ${s.sessionToken}`, T0 + 31 * 24 * 3600 * 1000), /SESSION_EXPIRED/);
   // Replaying a used challenge.
-  const o = await passkey.loginOptions({ db, config: auth.configFrom(ENV), now: T0 });
+  const o = await passkey.loginOptions({ db, config: auth.ownerConfigFrom(ENV), now: T0 });
   const response = dev.login(o.options.challenge);
-  await passkey.login({ db, config: auth.configFrom(ENV), sessions: auth.SESSIONS, challengeId: o.challengeId, response, now: T0 });
-  await assert.rejects(passkey.login({ db, config: auth.configFrom(ENV), sessions: auth.SESSIONS, challengeId: o.challengeId, response, now: T0 }), /PASSKEY_CHALLENGE_INVALID/);
+  await passkey.login({ db, config: auth.ownerConfigFrom(ENV), sessions: auth.SESSIONS, challengeId: o.challengeId, response, now: T0 });
+  await assert.rejects(passkey.login({ db, config: auth.ownerConfigFrom(ENV), sessions: auth.SESSIONS, challengeId: o.challengeId, response, now: T0 }), /PASSKEY_CHALLENGE_INVALID/);
   // Expired challenge, another site's origin, an unknown key, a counter going back.
-  const late = await passkey.loginOptions({ db, config: auth.configFrom(ENV), now: T0 });
-  await assert.rejects(passkey.login({ db, config: auth.configFrom(ENV), sessions: auth.SESSIONS, challengeId: late.challengeId, response: dev.login(late.options.challenge), now: T0 + 6 * 60000 }), /PASSKEY_CHALLENGE_INVALID/);
+  const late = await passkey.loginOptions({ db, config: auth.ownerConfigFrom(ENV), now: T0 });
+  await assert.rejects(passkey.login({ db, config: auth.ownerConfigFrom(ENV), sessions: auth.SESSIONS, challengeId: late.challengeId, response: dev.login(late.options.challenge), now: T0 + 6 * 60000 }), /PASSKEY_CHALLENGE_INVALID/);
   await assert.rejects(signIn(db, dev, T0, { origin: "https://ryuge-coffee.example" }), /PASSKEY_NOT_VERIFIED/);
   await assert.rejects(signIn(db, authenticator(), T0), /PASSKEY_UNKNOWN/);
   await assert.rejects(signIn(db, dev, T0, { setCounter: 1 }), /PASSKEY_NOT_VERIFIED/);
@@ -160,10 +160,10 @@ test("the owner's address removed or changed: passkey sign-in and its sessions e
   const header = `Bearer ${s.sessionToken}`;
   await assert.rejects(who(db, header, T0, { ...ENV, SHOP_STAFF_EMAILS: STAFF }), /SESSION_EXPIRED/);
   await assert.rejects(who(db, header, T0, { ...ENV, SHOP_OWNER_EMAIL: STAFF }), /SESSION_EXPIRED/);
-  const o = await passkey.loginOptions({ db, config: auth.configFrom(ENV), now: T0 });
-  await assert.rejects(passkey.login({ db, config: auth.configFrom({ ...ENV, SHOP_OWNER_EMAIL: STAFF }), sessions: auth.SESSIONS, challengeId: o.challengeId,
+  const o = await passkey.loginOptions({ db, config: auth.ownerConfigFrom(ENV), now: T0 });
+  await assert.rejects(passkey.login({ db, config: auth.ownerConfigFrom({ ...ENV, SHOP_OWNER_EMAIL: STAFF }), sessions: auth.SESSIONS, challengeId: o.challengeId,
     response: dev.login(o.options.challenge), now: T0 }), /PASSKEY_UNKNOWN/);
-  await assert.rejects(passkey.loginOptions({ db, config: auth.configFrom({ ...ENV, SHOP_OWNER_EMAIL: "" }), now: T0 }), /PASSKEY_DISABLED/);
+  await assert.rejects(passkey.loginOptions({ db, config: auth.ownerConfigFrom({ ...ENV, SHOP_OWNER_EMAIL: "" }), now: T0 }), /PASSKEY_DISABLED/);
 });
 
 test("settings: list, delete a passkey (its sessions end), sign out every other device; staff cannot", async () => {

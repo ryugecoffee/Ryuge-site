@@ -36,12 +36,18 @@ const normalize = (email) => String(email || "").trim().toLowerCase();
 
 function configFrom(env = process.env) {
   const staff = String(env.SHOP_STAFF_EMAILS || "").split(",").map(normalize).filter((e) => EMAIL_RE.test(e));
-  const owner = normalize(env.SHOP_OWNER_EMAIL);
-  // The owner must be one of the listed staff: removing the address from SHOP_STAFF_EMAILS still ends everything.
-  const ownerKey = EMAIL_RE.test(owner) && staff.includes(owner) ? sha(owner) : null;
-  return { enabled: env.COFFEE_SUBSCRIPTION_FULFILLMENT_ENABLED === "true" && staff.length > 0, staffKeys: new Set(staff.map(sha)), ownerKey,
-    passkey: passkey.passkeyConfig(env),
+  return { enabled: env.COFFEE_SUBSCRIPTION_FULFILLMENT_ENABLED === "true" && staff.length > 0, staffKeys: new Set(staff.map(sha)),
     siteUrl: String(env.SITE_URL || "https://ryuge.biz").replace(/\/+$/, "") };
+}
+
+// The owner (CEO) and passkeys (2026-12-02), on top of configFrom. The owner must be one of the listed staff: removing the
+// address from SHOP_STAFF_EMAILS still ends everything. Without these fields (configFrom alone) nobody is the owner and
+// every passkey session is refused.
+function ownerConfigFrom(env = process.env) {
+  const base = configFrom(env);
+  const owner = normalize(env.SHOP_OWNER_EMAIL);
+  const ownerKey = EMAIL_RE.test(owner) && base.staffKeys.has(sha(owner)) ? sha(owner) : null;
+  return { ...base, ownerKey, passkey: passkey.passkeyConfig(env) };
 }
 
 async function takeAllowance(db, key, now) {
@@ -119,20 +125,20 @@ function createAuth({ getDb, sendMail, env = process.env, clock = Date.now, link
   router.post("/auth/login", async (req, res) => {
     if (!loginLimiter(clientKey(req).key)) return res.status(429).json({ error: "RATE_LIMITED" });
     try {
-      await requestLogin({ db: getDb(), config: configFrom(env), sendMail, email: req.body?.email, linkPath, now: clock() });
+      await requestLogin({ db: getDb(), config: ownerConfigFrom(env), sendMail, email: req.body?.email, linkPath, now: clock() });
       return res.json({ ok: true }); // the same answer whether or not the address is listed or a mail was sent
     } catch (error) { return fail(res, error); }
   });
   router.post("/auth/session", async (req, res) => {
     if (!loginLimiter(clientKey(req).key)) return res.status(429).json({ error: "RATE_LIMITED" });
-    try { return res.json(await startSession({ db: getDb(), config: configFrom(env), token: req.body?.token, now: clock() })); } catch (error) { return fail(res, error); }
+    try { return res.json(await startSession({ db: getDb(), config: ownerConfigFrom(env), token: req.body?.token, now: clock() })); } catch (error) { return fail(res, error); }
   });
   router.delete("/auth/session", async (req, res) => {
     try { return res.json(await endSession({ db: getDb(), header: req.headers.authorization })); } catch (error) { return fail(res, error); }
   });
   const guard = async (req, res, next) => {
     try {
-      req.staff = await authenticate({ db: getDb(), config: configFrom(env), header: req.headers.authorization, now: clock() });
+      req.staff = await authenticate({ db: getDb(), config: ownerConfigFrom(env), header: req.headers.authorization, now: clock() });
       return next();
     } catch (error) { return fail(res, error); }
   };
@@ -142,7 +148,7 @@ function createAuth({ getDb, sendMail, env = process.env, clock = Date.now, link
     try { return res.json(await fn(req)); } catch (error) { return failPasskey(res, error); }
   };
   const limited = (req, res, next) => (loginLimiter(clientKey(req).key) ? next() : res.status(429).json({ error: "RATE_LIMITED" }));
-  const ctx = (req) => ({ db: getDb(), config: configFrom(env), sessions: SESSIONS, staff: req.staff, now: clock() });
+  const ctx = (req) => ({ db: getDb(), config: ownerConfigFrom(env), sessions: SESSIONS, staff: req.staff, now: clock() });
   router.post("/auth/passkey/login/options", limited, route((req) => passkey.loginOptions(ctx(req))));
   router.post("/auth/passkey/login", limited, route((req) => passkey.login({ ...ctx(req), challengeId: req.body?.challengeId, response: req.body?.response })));
   router.get("/auth/security", guard, route((req) => passkey.security(ctx(req))));
@@ -154,5 +160,5 @@ function createAuth({ getDb, sendMail, env = process.env, clock = Date.now, link
   return { router, guard };
 }
 
-module.exports = { LOGINS, SESSIONS, LIMITS, LOGIN_TTL_MS, SESSION_TTL_MS, StaffAuthError, configFrom, requestLogin, startSession, authenticate,
+module.exports = { LOGINS, SESSIONS, LIMITS, LOGIN_TTL_MS, SESSION_TTL_MS, StaffAuthError, configFrom, ownerConfigFrom, requestLogin, startSession, authenticate,
   endSession, createAuth };
