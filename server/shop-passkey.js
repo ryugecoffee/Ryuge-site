@@ -102,7 +102,7 @@ async function registerPasskey({ db, config, staff, challengeId, response, name,
       text: [`管理画面に新しいパスキー（${label(name)}）が登録されました（${at}）。`, "",
         "お心当たりがない場合は、メールのログインリンクで管理画面にログインし、「認証・設定」でそのパスキーを削除し、",
         "「ほかの端末をすべてログアウト」を押してください。"].join("\n") })
-      .catch((error) => log.error("Passkey notice mail failed:", String(error?.message || "").slice(0, 80)));
+      .catch(() => log.error("Passkey notice mail failed")); // no provider text: it may name the address
   }
   return { registered: true, passkey: { id: id.slice(0, 16), name: label(name) } };
 }
