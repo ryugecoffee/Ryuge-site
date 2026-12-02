@@ -70,7 +70,8 @@ async function requestLogin({ db, config, sendMail, email, linkPath, now }) {
   const token = newToken();
   await db.collection(LOGINS).doc(sha(token)).create({ staffKey: key, expiresAt: new Date(now + LOGIN_TTL_MS), usedAt: null, createdAt: new Date(now) });
   await sendMail({ to: address, subject: "【龍華珈琲】定期便 発送管理のログインリンク",
-    text: ["定期便 発送管理ページへのログインリンクです。", "", `${config.siteUrl}${linkPath}#login=${token}`, "",
+    // The owner's link opens on the passkey host (coffee.ryuge.biz), so that a passkey can be registered right after it.
+    text: ["定期便 発送管理ページへのログインリンクです。", "", `${config.ownerKey && key === config.ownerKey && config.passkey?.rpId ? `https://${config.passkey.rpId}` : config.siteUrl}${linkPath}#login=${token}`, "",
       "有効期限は15分で、1回だけ使えます。ログイン後は2時間有効です。", "お心当たりがない場合は、このメールを破棄してください。"].join("\n") });
   return { sent: true };
 }
@@ -103,6 +104,8 @@ async function authenticate({ db, config, header, now }) {
   const s = snap.data();
   // A passkey session is the owner's only: if the owner address changes, it ends.
   if (s.kind === "passkey" && s.staffKey !== config.ownerKey) throw new StaffAuthError("SESSION_EXPIRED", 401);
+  // …and while its passkey exists (a sign-in racing the passkey's deletion leaves no session behind).
+  if (s.kind === "passkey" && !(await db.collection(passkey.PASSKEYS).doc(String(s.passkeyId || "-")).get()).exists) throw new StaffAuthError("SESSION_EXPIRED", 401);
   return { sessionId: sha(token), staffKey: s.staffKey, actor: `shop-staff:${s.staffKey.slice(0, 12)}`, owner: Boolean(config.ownerKey) && s.staffKey === config.ownerKey,
     kind: s.kind === "passkey" ? "passkey" : "email", sessionCreatedAt: toMs(s.createdAt) };
 }
@@ -115,7 +118,7 @@ async function endSession({ db, header }) {
 
 // Routes /auth/login, /auth/session (POST: start, DELETE: sign out) and a guard for everything after it.
 function createAuth({ getDb, sendMail, env = process.env, clock = Date.now, linkPath, log = console,
-  loginLimiter = createRateLimiter({ limit: 10, windowMs: 15 * 60 * 1000 }) } = {}) {
+  loginLimiter = createRateLimiter({ limit: 10, windowMs: 15 * 60 * 1000 }), passkeyLimiter = createRateLimiter({ limit: 30, windowMs: 15 * 60 * 1000 }) } = {}) {
   const router = express.Router();
   const fail = (res, error) => {
     if (error instanceof StaffAuthError) return res.status(error.status).json({ error: error.code });
@@ -147,7 +150,8 @@ function createAuth({ getDb, sendMail, env = process.env, clock = Date.now, link
   const route = (fn) => async (req, res) => {
     try { return res.json(await fn(req)); } catch (error) { return failPasskey(res, error); }
   };
-  const limited = (req, res, next) => (loginLimiter(clientKey(req).key) ? next() : res.status(429).json({ error: "RATE_LIMITED" }));
+  // Their own limiter: passkey sign-ins never use up the mailed link's allowance (the shop shares one address).
+  const limited = (req, res, next) => (passkeyLimiter(clientKey(req).key) ? next() : res.status(429).json({ error: "RATE_LIMITED" }));
   const ctx = (req) => ({ db: getDb(), config: ownerConfigFrom(env), sessions: SESSIONS, staff: req.staff, now: clock() });
   router.post("/auth/passkey/login/options", limited, route((req) => passkey.loginOptions(ctx(req))));
   router.post("/auth/passkey/login", limited, route((req) => passkey.login({ ...ctx(req), challengeId: req.body?.challengeId, response: req.body?.response })));

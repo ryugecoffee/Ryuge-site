@@ -135,11 +135,23 @@ async function login({ db, config, sessions, challengeId, response, now }) {
 }
 
 // ---- 認証・設定 ---------------------------------------------------------------------------------------------------
+// The account's sessions, ended ones deleted on the way (mailed-link sessions of 2 hours would otherwise pile up and hide
+// a live 30-day one past the query's limit).
+async function liveSessions(db, sessions, staffKey, now) {
+  for (;;) {
+    const docs = (await db.collection(sessions).where("staffKey", "==", staffKey).limit(300).get()).docs;
+    const ended = docs.filter((d) => toMs(d.data().expiresAt) <= now);
+    await Promise.all(ended.map((d) => d.ref.delete()));
+    if (docs.length < 300 || ended.length === 0) return docs.filter((d) => toMs(d.data().expiresAt) > now);
+  }
+}
+
 async function security({ db, config, sessions, staff, now }) {
-  const [keys, live] = await Promise.all([
+  const [keys, liveDocs] = await Promise.all([
     staff.owner ? db.collection(PASSKEYS).where("staffKey", "==", staff.staffKey).limit(MAX_PASSKEYS + 5).get() : null,
-    db.collection(sessions).where("staffKey", "==", staff.staffKey).limit(100).get(),
+    liveSessions(db, sessions, staff.staffKey, now),
   ]);
+  const live = { docs: liveDocs };
   return {
     owner: staff.owner, sessionKind: staff.kind, rpId: config.passkey.rpId, passkeyEnabled: Boolean(config.ownerKey),
     canRegister: staff.owner && staff.kind === "email" && now - staff.sessionCreatedAt <= REAUTH_WINDOW_MS,
@@ -160,10 +172,11 @@ async function deletePasskey({ db, sessions, staff, id }) {
   return { deleted: true, sessionsEnded: made.length, endedCurrent: made.some((d) => d.id === staff.sessionId) };
 }
 
-async function revokeSessions({ db, sessions, staff, scope }) {
+async function revokeSessions({ db, sessions, staff, scope, now }) {
   ownerOnly(staff);
   if (!["others", "all"].includes(scope)) fail("INVALID_SCOPE");
-  const all = (await db.collection(sessions).where("staffKey", "==", staff.staffKey).limit(200).get()).docs;
+  // Every live session (expired ones are removed first), however many there were.
+  const all = await liveSessions(db, sessions, staff.staffKey, now);
   const ended = all.filter((d) => scope === "all" || d.id !== staff.sessionId);
   await Promise.all(ended.map((d) => d.ref.delete()));
   return { sessionsEnded: ended.length, endedCurrent: scope === "all" };

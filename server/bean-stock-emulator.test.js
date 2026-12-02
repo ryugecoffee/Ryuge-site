@@ -126,3 +126,17 @@ test("Factory beans.report through the signed API: off by default, recorded once
   const status = await call({ op: "beans.status" }, on);
   assert.equal(status.beans.find((b) => b.beanId === "ethiopia-karamo").storeG, before.storeG + 330);
 });
+
+test("review fixes: voiding a roast recorded before the count gives back no green; a confirmed duplicate stays detected", { skip }, async () => {
+  const kenya = "kenya-kirinyaga-markia";
+  const first = await beans.recordRoast(db, { beanId: kenya, date: "2026-12-01", greenG: 300, roastedG: 250, storeG: 250, onlineG: 0 }, { ...CH, requestId: rid(), now: NOW });
+  await beans.green(db, { beanId: kenya, kind: "count", grams: 1000 }, { ...CH, requestId: rid(), now: NOW });
+  const second = await beans.recordRoast(db, { beanId: kenya, date: "2026-12-01", greenG: 300, roastedG: 250, storeG: 250, onlineG: 0 },
+    { ...CH, requestId: rid(), now: NOW, confirmDuplicate: true });
+  assert.deepEqual(await stock(kenya), { greenG: 700, storeG: 500, onlineG: 0 });
+  await beans.correctRoast(db, { roastId: first.roastId, void: true, reason: "テスト" }, { ...CH, requestId: rid(), now: NOW });
+  assert.deepEqual(await stock(kenya), { greenG: 700, storeG: 250, onlineG: 0 }, "the uncounted roast's green was never taken off");
+  await assert.rejects(beans.recordRoast(db, { beanId: kenya, date: "2026-12-01", greenG: 300, roastedG: 250, storeG: 250, onlineG: 0 },
+    { ...CH, requestId: rid(), now: NOW }), /DUPLICATE_SUSPECTED/, "the second roast still holds the key");
+  assert.ok(second.roastId);
+});

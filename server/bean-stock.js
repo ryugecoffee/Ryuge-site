@@ -145,6 +145,14 @@ async function runOp(db, { op, ctx, digest, beanId, extraReads = async () => ({}
 
 const digestOf = (o) => sha(JSON.stringify(o));
 const dupId = (parts) => sha(parts.join("|"));
+// A roast key lists every active roast with that date, bean and weights (a confirmed duplicate adds itself; voiding one
+// leaves the other still detected). Earlier shape { roastId, active } is read as one roast.
+const roastsOfKey = (snap) => {
+  if (!snap?.exists) return [];
+  const d = snap.data() || {};
+  if (Array.isArray(d.roastIds)) return d.roastIds;
+  return d.active && d.roastId ? [d.roastId] : [];
+};
 const dupRef = (db, parts) => db.collection(DUP_KEYS).doc(dupId(parts));
 
 // ---- 焙煎記録 ----------------------------------------------------------------------------------------------------
@@ -162,7 +170,8 @@ async function recordRoast(db, input, { requestId, actor, channel, now = Date.no
   const keyRef = dupRef(db, ["roast", date, beanId, greenG, roastedG]);
   const digest = digestOf({ beanId, date, greenG, roastedG, storeG, onlineG, note });
   return runOp(db, { op: "roast", ctx, digest, beanId, now, extraReads: async (tx) => ({ key: await tx.get(keyRef) }) }, ({ before, extra }) => {
-    if (extra.key.exists && extra.key.data()?.active && !confirmDuplicate) fail("DUPLICATE_SUSPECTED", 409, { roastId: extra.key.data().roastId });
+    const existing = roastsOfKey(extra.key);
+    if (existing.length && !confirmDuplicate) fail("DUPLICATE_SUSPECTED", 409, { roastId: existing[0] });
     const figures = roastFigures(greenG, roastedG);
     const warnings = before.greenG === null ? ["GREEN_NOT_COUNTED"] : [];
     return {
@@ -172,7 +181,7 @@ async function recordRoast(db, input, { requestId, actor, channel, now = Date.no
         tx.create(roastRef, { roastId, beanId, beanName: BEANS[beanId].name, date, greenG, roastedG, ...figures, storeG, onlineG, note,
           ...(sourceText ? { sourceText } : {}), status: "active", greenTracked: before.greenG !== null, revisions: [],
           createdAt: at, createdBy: ctx.actor, channel: ctx.channel, requestId: ctx.requestId });
-        tx.set(keyRef, { roastId, active: true, at });
+        tx.set(keyRef, { roastIds: [...existing, roastId], at });
       },
       result: { roastId, date, greenG, roastedG, ...figures, storeG, onlineG },
     };
@@ -203,8 +212,8 @@ async function correctRoast(db, input, { requestId, actor, channel, now = Date.n
       const r = roast.data() || {};
       const oldKeyId = dupId(["roast", r.date, beanId, r.greenG, r.roastedG]);
       const oldKeyRef = db.collection(DUP_KEYS).doc(oldKeyId);
-      const newKey = newKeyRef && newKeyId !== oldKeyId ? await tx.get(newKeyRef) : null;
-      return { roast, oldKeyId, oldKeyRef, newKey };
+      const [oldKey, newKey] = await Promise.all([tx.get(oldKeyRef), newKeyRef && newKeyId !== oldKeyId ? tx.get(newKeyRef) : null]);
+      return { roast, oldKeyId, oldKeyRef, oldKey, newKey };
     } }, ({ extra }) => {
     const r = extra.roast.data() || {};
     if (r.status !== "active") fail("ROAST_VOIDED", 409);
@@ -212,8 +221,10 @@ async function correctRoast(db, input, { requestId, actor, channel, now = Date.n
     const was = { date: r.date, greenG: r.greenG, roastedG: r.roastedG, storeG: r.storeG, onlineG: r.onlineG, note: r.note || "" };
     const now_ = next || { ...was, greenG: 0, roastedG: 0, storeG: 0, onlineG: 0 };
     const sameKey = Boolean(next) && extra.oldKeyId === newKeyId;
-    if (next && !sameKey && extra.newKey?.exists && extra.newKey.data()?.active) fail("DUPLICATE_SUSPECTED", 409, { roastId: extra.newKey.data().roastId });
-    const change = { greenG: was.greenG - now_.greenG, storeG: now_.storeG - was.storeG, onlineG: now_.onlineG - was.onlineG };
+    const newRoasts = roastsOfKey(extra.newKey);
+    if (next && !sameKey && newRoasts.length) fail("DUPLICATE_SUSPECTED", 409, { roastId: newRoasts[0] });
+    // A roast recorded before the green beans were counted never took grams off them: its correction moves none either.
+    const change = { greenG: r.greenTracked === false ? 0 : was.greenG - now_.greenG, storeG: now_.storeG - was.storeG, onlineG: now_.onlineG - was.onlineG };
     return {
       change, refId: input.roastId, kind: voiding ? "roast_void" : "roast_correct", date: now_.date, note: reason,
       ledger: { was, now: next },
@@ -221,8 +232,8 @@ async function correctRoast(db, input, { requestId, actor, channel, now = Date.n
         const revision = { at, by: ctx.actor, channel: ctx.channel, requestId: ctx.requestId, reason, before: was, after: next };
         const update = voiding ? { status: "voided", voidedAt: at } : { ...next, ...roastFigures(next.greenG, next.roastedG) };
         tx.update(roastRef, { ...update, revisions: [...(r.revisions || []), revision], updatedAt: at });
-        if (voiding || !sameKey) tx.set(extra.oldKeyRef, { roastId: input.roastId, active: false, at }, { merge: true });
-        if (next && !sameKey) tx.set(newKeyRef, { roastId: input.roastId, active: true, at });
+        if (voiding || !sameKey) tx.set(extra.oldKeyRef, { roastIds: roastsOfKey(extra.oldKey).filter((id) => id !== input.roastId), at });
+        if (next && !sameKey) tx.set(newKeyRef, { roastIds: [input.roastId], at });
       },
       result: { roastId: input.roastId, status: voiding ? "voided" : "active", ...(next ? { ...next, ...roastFigures(next.greenG, next.roastedG) } : {}) },
     };
