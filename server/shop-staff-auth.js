@@ -10,10 +10,15 @@
 //  - signing out deletes the session on the server.
 // Records hold a key of the address (SHA-256), never the address. Off unless COFFEE_SUBSCRIPTION_FULFILLMENT_ENABLED=true
 // and at least one valid address is listed.
+// 2026-12-02: the CEO (SHOP_OWNER_EMAIL, also listed in SHOP_STAFF_EMAILS) may also sign in with a passkey
+// (server/shop-passkey.js: Touch ID / Face ID, a 30-day session kept across closed tabs). The mailed link stays the way to
+// register a passkey and the recovery route. Every session says how it started (kind) and whether it is the owner's;
+// the bean ledger's changes and the passkey settings are the owner's only.
 
 const crypto = require("crypto");
 const express = require("express");
 const { createRateLimiter, clientKey } = require("./rate-limit");
+const passkey = require("./shop-passkey");
 
 const LOGINS = "shopStaffLogins";
 const SESSIONS = "shopStaffSessions";
@@ -31,7 +36,11 @@ const normalize = (email) => String(email || "").trim().toLowerCase();
 
 function configFrom(env = process.env) {
   const staff = String(env.SHOP_STAFF_EMAILS || "").split(",").map(normalize).filter((e) => EMAIL_RE.test(e));
-  return { enabled: env.COFFEE_SUBSCRIPTION_FULFILLMENT_ENABLED === "true" && staff.length > 0, staffKeys: new Set(staff.map(sha)),
+  const owner = normalize(env.SHOP_OWNER_EMAIL);
+  // The owner must be one of the listed staff: removing the address from SHOP_STAFF_EMAILS still ends everything.
+  const ownerKey = EMAIL_RE.test(owner) && staff.includes(owner) ? sha(owner) : null;
+  return { enabled: env.COFFEE_SUBSCRIPTION_FULFILLMENT_ENABLED === "true" && staff.length > 0, staffKeys: new Set(staff.map(sha)), ownerKey,
+    passkey: passkey.passkeyConfig(env),
     siteUrl: String(env.SITE_URL || "https://ryuge.biz").replace(/\/+$/, "") };
 }
 
@@ -72,9 +81,9 @@ async function startSession({ db, config, token, now }) {
     if (toMs(login.expiresAt) <= now) throw new StaffAuthError("LOGIN_LINK_EXPIRED", 401);
     if (!config.staffKeys.has(login.staffKey)) throw new StaffAuthError("LOGIN_LINK_INVALID", 401);
     tx.update(ref, { usedAt: new Date(now) });
-    tx.create(db.collection(SESSIONS).doc(sha(sessionToken)), { staffKey: login.staffKey, expiresAt: new Date(now + SESSION_TTL_MS), createdAt: new Date(now) });
+    tx.create(db.collection(SESSIONS).doc(sha(sessionToken)), { staffKey: login.staffKey, kind: "email", expiresAt: new Date(now + SESSION_TTL_MS), createdAt: new Date(now) });
   });
-  return { sessionToken, expiresAt: new Date(now + SESSION_TTL_MS).toISOString() };
+  return { sessionToken, expiresAt: new Date(now + SESSION_TTL_MS).toISOString(), kind: "email" };
 }
 
 const bearer = (header) => /^Bearer ([A-Za-z0-9_-]{40,64})$/.exec(String(header || ""))?.[1] || null;
@@ -85,7 +94,11 @@ async function authenticate({ db, config, header, now }) {
   if (!token) throw new StaffAuthError("SIGN_IN_REQUIRED", 401);
   const snap = await db.collection(SESSIONS).doc(sha(token)).get();
   if (!snap.exists || toMs(snap.data().expiresAt) <= now || !config.staffKeys.has(snap.data().staffKey)) throw new StaffAuthError("SESSION_EXPIRED", 401);
-  return { sessionId: sha(token), staffKey: snap.data().staffKey, actor: `shop-staff:${snap.data().staffKey.slice(0, 12)}` };
+  const s = snap.data();
+  // A passkey session is the owner's only: if the owner address changes, it ends.
+  if (s.kind === "passkey" && s.staffKey !== config.ownerKey) throw new StaffAuthError("SESSION_EXPIRED", 401);
+  return { sessionId: sha(token), staffKey: s.staffKey, actor: `shop-staff:${s.staffKey.slice(0, 12)}`, owner: Boolean(config.ownerKey) && s.staffKey === config.ownerKey,
+    kind: s.kind === "passkey" ? "passkey" : "email", sessionCreatedAt: toMs(s.createdAt) };
 }
 
 async function endSession({ db, header }) {
@@ -123,6 +136,21 @@ function createAuth({ getDb, sendMail, env = process.env, clock = Date.now, link
       return next();
     } catch (error) { return fail(res, error); }
   };
+  // Passkeys (server/shop-passkey.js). Sign-in: rate limited like the mailed link. Settings: signed in (guard).
+  const failPasskey = (res, error) => (error instanceof passkey.PasskeyError ? res.status(error.status).json({ error: error.code }) : fail(res, error));
+  const route = (fn) => async (req, res) => {
+    try { return res.json(await fn(req)); } catch (error) { return failPasskey(res, error); }
+  };
+  const limited = (req, res, next) => (loginLimiter(clientKey(req).key) ? next() : res.status(429).json({ error: "RATE_LIMITED" }));
+  const ctx = (req) => ({ db: getDb(), config: configFrom(env), sessions: SESSIONS, staff: req.staff, now: clock() });
+  router.post("/auth/passkey/login/options", limited, route((req) => passkey.loginOptions(ctx(req))));
+  router.post("/auth/passkey/login", limited, route((req) => passkey.login({ ...ctx(req), challengeId: req.body?.challengeId, response: req.body?.response })));
+  router.get("/auth/security", guard, route((req) => passkey.security(ctx(req))));
+  router.post("/auth/passkey/register/options", guard, route((req) => passkey.registrationOptions(ctx(req))));
+  router.post("/auth/passkey/register", guard, route((req) => passkey.registerPasskey({ ...ctx(req), challengeId: req.body?.challengeId, response: req.body?.response,
+    name: req.body?.name })));
+  router.delete("/auth/passkeys/:id", guard, route((req) => passkey.deletePasskey({ ...ctx(req), id: req.params.id })));
+  router.post("/auth/sessions/revoke", guard, route((req) => passkey.revokeSessions({ ...ctx(req), scope: req.body?.scope })));
   return { router, guard };
 }
 

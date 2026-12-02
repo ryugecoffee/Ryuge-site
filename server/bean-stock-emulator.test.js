@@ -1,0 +1,128 @@
+"use strict";
+// 2026-12-02: the bean ledger (server/bean-stock.js) against the real Firestore emulator: real transactions, concurrent
+// double reports, all-or-nothing writes, corrections and packing into bags. Skipped unless FIRESTORE_EMULATOR_HOST is set,
+// so it can never reach a real project.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+
+const emulator = process.env.FIRESTORE_EMULATOR_HOST;
+const skip = emulator ? false : "FIRESTORE_EMULATOR_HOST not set";
+const ACTOR = "shop-staff:0123456789ab";
+const CH = { actor: ACTOR, channel: "shop-admin" };
+const NOW = Date.parse("2026-12-02T05:00:00Z");
+let db;
+let beans;
+
+test.before(async () => {
+  if (skip) return;
+  if (!/^(127\.0\.0\.1|localhost):\d+$/.test(emulator)) throw new Error("EMULATOR_HOST_MUST_BE_LOCAL");
+  const admin = require("firebase-admin");
+  const app = admin.initializeApp({ projectId: "demo-ryuge-inventory" }, "bean-stock-" + crypto.randomUUID());
+  db = admin.firestore(app);
+  beans = require("./bean-stock");
+  for (const c of [beans.STOCK, beans.ROASTS, beans.LEDGER, beans.OPS, beans.DUP_KEYS]) await db.recursiveDelete(db.collection(c));
+});
+
+const stock = async (id) => { const d = (await db.collection("beanStock").doc(id).get()).data(); return d && { greenG: d.greenG, storeG: d.storeG, onlineG: d.onlineG }; };
+const rid = () => `r-${crypto.randomUUID()}`;
+
+test("the 2026-12-02 Jimma roast reported twice at once (two ids): recorded once, the other refused as a duplicate", { skip }, async () => {
+  const input = { beanId: "ethiopia-jimma", date: "2026-12-02", greenG: 240, roastedG: 200, storeG: 200, onlineG: 0 };
+  const results = await Promise.allSettled([1, 2, 3].map(() => beans.recordRoast(db, input, { ...CH, requestId: rid(), now: NOW })));
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  assert.ok(results.filter((r) => r.status === "rejected").every((r) => r.reason.code === "DUPLICATE_SUSPECTED"));
+  const ok = results.find((r) => r.status === "fulfilled").value;
+  assert.deepEqual([ok.lossG, ok.lossRatePct, ok.yieldPct, ok.warnings], [40, 16.67, 83.33, ["GREEN_NOT_COUNTED"]]);
+  assert.deepEqual(await stock("ethiopia-jimma"), { greenG: null, storeG: 200, onlineG: 0 });
+  assert.equal((await db.collection("roastLogs").get()).size, 1);
+  assert.equal((await db.collection("beanLedger").where("op", "==", "roast").get()).size, 1);
+});
+
+test("the same request id sent five times at once: applied once; reused for other content: refused", { skip }, async () => {
+  await beans.green(db, { beanId: "guatemala-quequesques", kind: "count", grams: 1000 }, { ...CH, requestId: rid(), now: NOW });
+  const id = rid();
+  const input = { beanId: "guatemala-quequesques", date: "2026-12-02", greenG: 500, roastedG: 420, storeG: 100, onlineG: 320 };
+  const results = await Promise.all([1, 2, 3, 4, 5].map(() => beans.recordRoast(db, input, { ...CH, requestId: id, now: NOW })));
+  assert.equal(results.filter((r) => r.applied).length, 1);
+  assert.deepEqual(await stock("guatemala-quequesques"), { greenG: 500, storeG: 100, onlineG: 320 });
+  await assert.rejects(beans.recordRoast(db, { ...input, greenG: 400, roastedG: 340, storeG: 340, onlineG: 0 }, { ...CH, requestId: id, now: NOW }), /REQUEST_ID_CONFLICT/);
+});
+
+test("green short: nothing written at all (no roast, no ledger, no stock change)", { skip }, async () => {
+  const before = await stock("guatemala-quequesques");
+  const roastsBefore = (await db.collection("roastLogs").get()).size;
+  await assert.rejects(beans.recordRoast(db, { beanId: "guatemala-quequesques", date: "2026-12-02", greenG: 900, roastedG: 760, storeG: 760, onlineG: 0 },
+    { ...CH, requestId: rid(), now: NOW }), /INSUFFICIENT_GREEN_STOCK/);
+  assert.deepEqual(await stock("guatemala-quequesques"), before);
+  assert.equal((await db.collection("roastLogs").get()).size, roastsBefore);
+});
+
+test("concurrent shop usage never takes more than there is", { skip }, async () => {
+  // storeG 200 for Jimma (the roast above): six 50 g uses at once → four pass, two refused, never below zero.
+  const results = await Promise.allSettled([1, 2, 3, 4, 5, 6].map((i) => beans.recordUsage(db, { beanId: "ethiopia-jimma", date: "2026-12-02", kind: "brew", grams: 50, note: `cup ${i}` },
+    { ...CH, requestId: rid(), now: NOW, confirmDuplicate: true })));
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 4);
+  assert.ok(results.filter((r) => r.status === "rejected").every((r) => r.reason.code === "INSUFFICIENT_STORE_STOCK"));
+  assert.deepEqual(await stock("ethiopia-jimma"), { greenG: null, storeG: 0, onlineG: 0 });
+});
+
+test("pack: online grams become bags on sale, audited like every stock_in; held and sold untouched", { skip }, async () => {
+  await db.collection("inventory").doc("enma-quequesques").set({ ready: 5, held: 2, sold: 7 });
+  const id = rid();
+  const r = await beans.pack(db, { beanId: "guatemala-quequesques", sku: "enma-quequesques", bags: 3 }, { ...CH, requestId: id, now: NOW });
+  assert.deepEqual([r.bags, r.grams, r.remainingBags], [3, 300, 6]);
+  const inv = (await db.collection("inventory").doc("enma-quequesques").get()).data();
+  assert.deepEqual([inv.ready, inv.held, inv.sold], [8, 2, 7]);
+  assert.deepEqual(await stock("guatemala-quequesques"), { greenG: 500, storeG: 100, onlineG: 20 });
+  const adj = (await db.collection("inventoryAdjustments").doc(id).get()).data();
+  assert.deepEqual([adj.action, adj.quantity, adj.channel], ["stock_in", 3, "shop-admin-pack"]);
+  await assert.rejects(beans.pack(db, { beanId: "guatemala-quequesques", sku: "enma-quequesques", bags: 1 }, { ...CH, requestId: rid(), now: NOW }), /INSUFFICIENT_ONLINE_STOCK/);
+});
+
+test("a correction moves only the difference and keeps the history; voiding gives everything back", { skip }, async () => {
+  await beans.green(db, { beanId: "ethiopia-karamo", kind: "count", grams: 2000 }, { ...CH, requestId: rid(), now: NOW });
+  const r = await beans.recordRoast(db, { beanId: "ethiopia-karamo", date: "2026-12-01", greenG: 500, roastedG: 420, storeG: 420, onlineG: 0 }, { ...CH, requestId: rid(), now: NOW });
+  await beans.correctRoast(db, { roastId: r.roastId, date: "2026-12-01", greenG: 500, roastedG: 410, storeG: 210, onlineG: 200, reason: "計量ミス" }, { ...CH, requestId: rid(), now: NOW });
+  assert.deepEqual(await stock("ethiopia-karamo"), { greenG: 1500, storeG: 210, onlineG: 200 });
+  const log = (await db.collection("roastLogs").doc(r.roastId).get()).data();
+  assert.deepEqual([log.roastedG, log.lossRatePct, log.revisions.length, log.revisions[0].before.roastedG], [410, 18, 1, 420]);
+  await beans.correctRoast(db, { roastId: r.roastId, void: true, reason: "二重登録" }, { ...CH, requestId: rid(), now: NOW });
+  assert.deepEqual(await stock("ethiopia-karamo"), { greenG: 2000, storeG: 0, onlineG: 0 });
+  // Voided: the same roast may be recorded again (its duplicate key is released).
+  await beans.recordRoast(db, { beanId: "ethiopia-karamo", date: "2026-12-01", greenG: 500, roastedG: 410, storeG: 410, onlineG: 0 }, { ...CH, requestId: rid(), now: NOW });
+});
+
+test("Factory beans.report through the signed API: off by default, recorded once, a resend answers the first result, refusals write nothing", { skip }, async () => {
+  const api = require("./factory-refund-api");
+  const secret = "s".repeat(40);
+  const CEO = "00000000-0000-4000-8000-000000000001";
+  const env = { FACTORY_REFUND_API_ENABLED: "true", FACTORY_REFUND_HMAC_SECRET: secret, FACTORY_CEO_USER_ID: CEO, FACTORY_STORE_READ_ENABLED: "true" };
+  const call = (body, e = env) => {
+    const raw = Buffer.from(JSON.stringify({ nonce: crypto.randomUUID(), ...body }));
+    const ts = String(NOW);
+    return api.process({ db, stripe: null, env: e, rawBody: raw, timestamp: ts, signature: api.signatureFor(secret, ts, raw), now: NOW });
+  };
+  const text = "カラモを400g焙煎して330gになった。全量店舗用";
+  await assert.rejects(call({ op: "beans.report", text, requestId: crypto.randomUUID() }), /BEAN_OPS_DISABLED/);
+  const on = { ...env, FACTORY_BEAN_OPS_ENABLED: "true" };
+  const before = await stock("ethiopia-karamo");
+  const requestId = crypto.randomUUID();
+  const first = await call({ op: "beans.report", text, requestId }, on);
+  assert.deepEqual([first.status, first.action, first.applied, first.plan.lossRatePct], ["RECORDED", "roast", true, 17.5]);
+  const again = await call({ op: "beans.report", text, requestId }, on);
+  assert.deepEqual([again.status, again.applied, again.roastId], ["RECORDED", false, first.roastId]);
+  // The same roast with a new id: a suspected double report, refused.
+  const dup = await call({ op: "beans.report", text, requestId: crypto.randomUUID() }, on);
+  assert.deepEqual([dup.status, dup.reason], ["REFUSED", "DUPLICATE_SUSPECTED"]);
+  assert.deepEqual(await stock("ethiopia-karamo"), { greenG: before.greenG - 400, storeG: before.storeG + 330, onlineG: before.onlineG });
+  const roast = (await db.collection("roastLogs").doc(first.roastId).get()).data();
+  assert.deepEqual([roast.createdBy, roast.channel, roast.sourceText], [`factory-chatgpt:${CEO}`, "factory-chatgpt", text]);
+  // Shop usage beyond the shop's stock: refused, nothing written.
+  const short = await call({ op: "beans.report", text: "カフェでカラモ5kg使った", requestId: crypto.randomUUID() }, on);
+  assert.deepEqual([short.status, short.reason], ["REFUSED", "INSUFFICIENT_STORE_STOCK"]);
+  // Hidden parameters (an actor, a pool) are refused before anything is stored.
+  await assert.rejects(call({ op: "beans.report", text, requestId: crypto.randomUUID(), actor: "x" }, on), /INVALID_FIELDS/);
+  const status = await call({ op: "beans.status" }, on);
+  assert.equal(status.beans.find((b) => b.beanId === "ethiopia-karamo").storeG, before.storeG + 330);
+});
