@@ -489,10 +489,10 @@ test("inventory.status: contracts are counted once each, by their current state"
 test("factory.features: the switches as booleans only, for a valid signed call; nothing else is read or changed", async (t) => {
   const on = { ...BASE_ENV, FACTORY_STORE_READ_ENABLED: "true", INVENTORY_ENABLED: "true" };
   const cases = [
-    [BASE_ENV, { storeRead: false, subscriptionRead: false, storeShip: false, refundOps: false, inventory: false, beanReport: false }],
-    [on, { storeRead: true, subscriptionRead: false, storeShip: false, refundOps: false, inventory: true, beanReport: false }],
-    [{ ...on, FACTORY_SUBSCRIPTION_READ_ENABLED: "TRUE", FACTORY_STORE_SHIP_ENABLED: "yes" }, { storeRead: true, subscriptionRead: false, storeShip: false, refundOps: false, inventory: true, beanReport: false }],
-    [{ ...on, FACTORY_SUBSCRIPTION_READ_ENABLED: "true", FACTORY_STORE_SHIP_ENABLED: "true", FACTORY_REFUND_OPS_ENABLED: "true" }, { storeRead: true, subscriptionRead: true, storeShip: true, refundOps: true, inventory: true, beanReport: false }],
+    [BASE_ENV, { storeRead: false, subscriptionRead: false, storeShip: false, refundOps: false, inventory: false, beanReport: true }],
+    [on, { storeRead: true, subscriptionRead: false, storeShip: false, refundOps: false, inventory: true, beanReport: true }],
+    [{ ...on, FACTORY_SUBSCRIPTION_READ_ENABLED: "TRUE", FACTORY_STORE_SHIP_ENABLED: "yes" }, { storeRead: true, subscriptionRead: false, storeShip: false, refundOps: false, inventory: true, beanReport: true }],
+    [{ ...on, FACTORY_SUBSCRIPTION_READ_ENABLED: "true", FACTORY_STORE_SHIP_ENABLED: "true", FACTORY_REFUND_OPS_ENABLED: "true" }, { storeRead: true, subscriptionRead: true, storeShip: true, refundOps: true, inventory: true, beanReport: true }],
   ];
   for (const [env, want] of cases) {
     const { db, sent, call } = await apiServer(t, env);

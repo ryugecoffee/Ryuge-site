@@ -45,7 +45,8 @@ function configFrom(env = process.env) {
 // every passkey session is refused.
 function ownerConfigFrom(env = process.env) {
   const base = configFrom(env);
-  const owner = normalize(env.SHOP_OWNER_EMAIL);
+  // Unset: the shop's own CEO address (the contact address on the legal notice, server/quote.js), still only if listed.
+  const owner = normalize(env.SHOP_OWNER_EMAIL || require("./quote").CONTACT_EMAIL);
   const ownerKey = EMAIL_RE.test(owner) && base.staffKeys.has(sha(owner)) ? sha(owner) : null;
   // ownerEmail stays on the server (the passkey notice mail); it is never put in an answer.
   return { ...base, ownerKey, ownerEmail: ownerKey ? owner : null, passkey: passkey.passkeyConfig(env) };

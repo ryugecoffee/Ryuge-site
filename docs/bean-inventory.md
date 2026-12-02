@@ -66,14 +66,15 @@
 タブ：概要・生豆在庫・焙煎記録・店舗用在庫・商品・オンライン（従来の「商品の販売状態」を含む）・通常注文・定期便・在庫履歴・認証・設定。
 概要では ChatGPT と同じ書き方の報告を「内容を確認」→「この内容で記録」で登録できます。豆の在庫の変更はすべて CEO のみ（サーバーで拒否）、スタッフは閲覧のみです。
 
-## 6. 本番の設定（CEO の承認1回でまとめて）
+## 6. 本番の設定（追加の設定は不要）
 
-Render（決済サーバー）に設定します。値はチャットに貼らないでください。
+この PR の承認（マージ）だけで有効になり、Render の環境変数を新たに設定する必要はありません。
 
-| 変数 | 用途 |
-| --- | --- |
-| `SHOP_OWNER_EMAIL` | CEO のメールアドレス（`SHOP_STAFF_EMAILS` に含まれるもの）。パスキーと豆の在庫の変更を有効にする |
-| `FACTORY_BEAN_OPS_ENABLED=true` | ChatGPT からの焙煎・店舗使用の報告（`beans.report`）を有効にする |
-| （任意）`PASSKEY_RP_ID` / `PASSKEY_ORIGINS` | 既定は `coffee.ryuge.biz`。ステージングで試す場合のみ |
+| 変数 | 既定（未設定のとき） | 用途 |
+| --- | --- | --- |
+| `SHOP_OWNER_EMAIL` | 店舗の連絡先アドレス（特商法表記と同じ `server/quote.js` の CONTACT_EMAIL）。**`SHOP_STAFF_EMAILS` に含まれる場合だけ** CEO として扱う | パスキーと豆の在庫の変更ができる CEO |
+| `FACTORY_BEAN_OPS_ENABLED` | 有効。`false` で停止（緊急停止用） | ChatGPT からの焙煎・店舗使用の報告（`beans.report`） |
+| `PASSKEY_RP_ID` / `PASSKEY_ORIGINS` | `coffee.ryuge.biz` | ステージングで試す場合のみ |
 
-どちらも未設定なら、新しい書き込み機能は動きません（読み取りと既存機能は従来どおり）。新しい有料サービス・継続費用はありません（`@simplewebauthn/server` は無料のオープンソース、Firestore の書き込みは1記録あたり数件）。
+公開後、`POST /internal/coffee-subscription/fulfillment/auth/passkey/login/options` が 404 `PASSKEY_DISABLED` を返す場合は、CEO のアドレスが `SHOP_STAFF_EMAILS` に入っていません（そのときだけ Render で追加が必要）。
+新しい有料サービス・継続費用はありません（`@simplewebauthn/server` は無料のオープンソース、Firestore の書き込みは1記録あたり数件）。
