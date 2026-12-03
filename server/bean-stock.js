@@ -256,17 +256,23 @@ async function correctRoast(db, input, { requestId, actor, channel, now = Date.n
     if (next && !sameKey && newRoasts.length) fail("DUPLICATE_SUSPECTED", 409, { roastId: newRoasts[0].id });
     // A roast recorded before the green beans were counted never took grams off them: its correction moves none either.
     // A later count (棚卸し) is the truth for green: a record made before it moves no green when corrected or voided.
-    const countedSince = before.greenCountedAt !== null && before.greenCountedAt > toMs(r.createdAt);
-    const greenMoves = r.greenTracked !== false && !countedSince;
-    // Moved to a day before the count: the count already holds it, so what it took off comes back in full.
-    const movedBeforeCount = greenMoves && next && before.greenCountDate !== null && next.date < before.greenCountDate;
-    const change = { greenG: !greenMoves ? 0 : movedBeforeCount ? was.greenG : was.greenG - now_.greenG, storeG: now_.storeG - was.storeG, onlineG: now_.onlineG - was.onlineG };
+    // Whether green is taken off is decided again from the corrected date and the current count, the same rule as a new
+    // roast: before the correction, only a deduction made after the latest count still counts (a later count is the truth);
+    // after it, a counted bean is deducted when the roast is dated after the count's day, or on that day if the roast was
+    // recorded after the count. The difference moves in this transaction.
+    const basisMs = toMs(r.greenBasisAt) ?? toMs(r.createdAt);
+    const countedSince = before.greenCountedAt !== null && before.greenCountedAt > basisMs;
+    const prevDeducted = r.greenTracked !== false && !countedSince;
+    const countDate = before.greenCountDate;
+    const nextDeducted = Boolean(next) && before.greenG !== null
+      && (countDate === null || next.date > countDate || (next.date === countDate && !countedSince));
+    const change = { greenG: (prevDeducted ? was.greenG : 0) - (nextDeducted ? now_.greenG : 0), storeG: now_.storeG - was.storeG, onlineG: now_.onlineG - was.onlineG };
     return {
       change, refId: input.roastId, kind: voiding ? "roast_void" : "roast_correct", date: now_.date, note: reason,
       ledger: { was, now: next },
       writes: (tx, at) => {
         const revision = { at, by: ctx.actor, channel: ctx.channel, requestId: ctx.requestId, reason, before: was, after: next };
-        const update = voiding ? { status: "voided", voidedAt: at } : { ...next, ...roastFigures(next.greenG, next.roastedG), ...(movedBeforeCount ? { greenTracked: false } : {}) };
+        const update = voiding ? { status: "voided", voidedAt: at } : { ...next, ...roastFigures(next.greenG, next.roastedG), greenTracked: nextDeducted, greenBasisAt: at };
         tx.update(roastRef, { ...update, revisions: [...(r.revisions || []), revision], updatedAt: at });
         if (voiding || !sameKey) tx.set(extra.oldKeyRef, { entries: roastsOfKey(extra.oldKey).filter((e) => e.id !== input.roastId), at });
         if (next && !sameKey) tx.set(newKeyRef, { entries: [{ id: input.roastId, batch: 1 }], at });
