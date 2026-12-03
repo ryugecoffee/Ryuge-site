@@ -41,9 +41,10 @@ function fakeDb() {
   return {
     store,
     collection: (name) => ({ doc: (id) => ref(name, id), where: (f, op, v) => query(name, [[f, op, v]]) }),
+    hold: null, // a test can pause a transaction's read of one document (to commit two transactions in reverse order)
     async runTransaction(fn) {
       const writes = [];
-      const tx = { get: async (r) => r.get(), create: (r, v) => writes.push(() => r.create(v)), update: (r, v) => writes.push(() => r.update(v)),
+      const tx = { get: async (r) => { if (this.hold) await this.hold(r.key); return r.get(); }, create: (r, v) => writes.push(() => r.create(v)), update: (r, v) => writes.push(() => r.update(v)),
         delete: (r) => writes.push(() => r.delete()), set: (r, v) => writes.push(() => store.set(r.key, v)) };
       const out = await fn(tx);
       for (const w of writes) await w();
@@ -234,4 +235,33 @@ test("a new passkey is announced to the owner by mail; expired sign-in records a
   const left = [...db.store.keys()].filter((k) => k.startsWith(`${passkey.CHALLENGES}/`));
   assert.equal(left.length, 1, "only the newest, still valid challenge remains");
   assert.equal(JSON.stringify(await passkey.security(await ctx(db, header, T0))).includes(OWNER), false);
+});
+
+test("Jennifer finding 2: two sign-ins committing in reverse counter order never move the counter back; the late one fails closed", async () => {
+  const db = fakeDb();
+  const dev = authenticator();
+  await registerOwner(db, dev);
+  await signIn(db, dev, T0); // counter 1 stored
+  const config = auth.ownerConfigFrom(ENV);
+  const oA = await passkey.loginOptions({ db, config, now: T0 });
+  const oB = await passkey.loginOptions({ db, config, now: T0 });
+  const respA = dev.login(oA.options.challenge); // counter 2
+  const respB = dev.login(oB.options.challenge); // counter 3
+  // A's commit (counter 2) waits until B's commit (counter 3) is done: the reverse order.
+  let releaseA; const aWaits = new Promise((r) => { releaseA = r; });
+  let firstPasskeyRead = true;
+  db.hold = async (key) => {
+    if (key.startsWith(`${passkey.PASSKEYS}/`) && firstPasskeyRead) { firstPasskeyRead = false; await aWaits; }
+  };
+  const a = passkey.login({ db, config, sessions: auth.SESSIONS, challengeId: oA.challengeId, response: respA, now: T0 });
+  await new Promise((r) => setTimeout(r, 50));
+  const b = await passkey.login({ db, config, sessions: auth.SESSIONS, challengeId: oB.challengeId, response: respB, now: T0 });
+  assert.equal(b.kind, "passkey");
+  releaseA();
+  await assert.rejects(a, /PASSKEY_NOT_VERIFIED/);
+  db.hold = null;
+  const stored = [...db.store.entries()].find(([k]) => k.startsWith(`${passkey.PASSKEYS}/`))[1];
+  assert.equal(stored.counter, 3, "the higher counter stays");
+  const sessionsMade = [...db.store.keys()].filter((k) => k.startsWith(`${auth.SESSIONS}/`) && db.store.get(k).kind === "passkey").length;
+  assert.equal(sessionsMade, 2, "only the first sign-in and B made a session");
 });

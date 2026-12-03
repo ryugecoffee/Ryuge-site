@@ -146,10 +146,17 @@ async function login({ db, config, sessions, challengeId, response, now }) {
   if (!verification?.verified) fail("PASSKEY_NOT_VERIFIED", 401);
   const sessionToken = crypto.randomBytes(32).toString("base64url");
   const expiresAt = new Date(now + PASSKEY_SESSION_TTL_MS);
+  const newCounter = verification.authenticationInfo.newCounter;
   await db.runTransaction(async (tx) => {
+    // Checked again inside the transaction: the same key of the same owner, and a counter that only goes up. Two sign-ins
+    // verified against the same stored counter cannot both move it, and a lower counter never overwrites a higher one.
     const again = await tx.get(ref);
     if (!again.exists) fail("PASSKEY_UNKNOWN", 401);
-    tx.update(ref, { counter: verification.authenticationInfo.newCounter, lastUsedAt: new Date(now) });
+    const cur = again.data();
+    if (cur.staffKey !== p.staffKey || cur.staffKey !== config.ownerKey || cur.credentialId !== p.credentialId || cur.publicKey !== p.publicKey) fail("PASSKEY_UNKNOWN", 401);
+    const stored = Number.isSafeInteger(cur.counter) ? cur.counter : 0;
+    if (!Number.isSafeInteger(newCounter) || ((stored > 0 || newCounter > 0) && newCounter <= stored)) fail("PASSKEY_NOT_VERIFIED", 401);
+    tx.update(ref, { counter: newCounter, lastUsedAt: new Date(now) });
     tx.create(db.collection(sessions).doc(sha(sessionToken)), { staffKey: p.staffKey, kind: "passkey", passkeyId: ref.id, expiresAt, createdAt: new Date(now) });
   });
   return { sessionToken, expiresAt: expiresAt.toISOString(), kind: "passkey" };

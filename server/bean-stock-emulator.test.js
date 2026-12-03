@@ -236,3 +236,27 @@ test("review 1, 6: a count is today's weight only; a roast moved to before the c
   await beans.correctRoast(db, { roastId: r.roastId, void: true, reason: "テスト" }, { ...CH, requestId: rid(), now: NOW + 3000 });
   assert.equal((await stock(bean)).greenG, 900, "no green moves once untracked");
 });
+
+test("Jennifer finding 1: an untracked late roast corrected to the count's day or later takes green off exactly once", { skip }, async () => {
+  const bean = "guatemala-quequesques";
+  const day = (d) => Date.parse(`2026-12-0${d}T05:00:00Z`);
+  await db.collection("beanStock").doc(bean).delete();
+  await beans.green(db, { beanId: bean, kind: "count", grams: 3000 }, { ...CH, requestId: rid(), now: day(5) }); // count on 12-05
+  // Reported late with an earlier date: untracked, nothing taken off.
+  const r = await beans.recordRoast(db, { beanId: bean, date: "2026-12-04", greenG: 400, roastedG: 335, storeG: 335, onlineG: 0 }, { ...CH, requestId: rid(), now: day(5) + 1000 });
+  assert.deepEqual(r.warnings, ["ROAST_BEFORE_COUNT"]);
+  assert.equal((await stock(bean)).greenG, 3000);
+  // It was really roasted on 12-05 after the weighing: corrected to the count's day → 400 g taken off once.
+  await beans.correctRoast(db, { roastId: r.roastId, date: "2026-12-05", greenG: 400, roastedG: 335, storeG: 335, onlineG: 0, reason: "日付の訂正" }, { ...CH, requestId: rid(), now: day(5) + 2000 });
+  assert.equal((await stock(bean)).greenG, 2600);
+  const log = (await db.collection("roastLogs").doc(r.roastId).get()).data();
+  assert.equal(log.greenTracked, true);
+  // A further correction of the weight moves only the difference; another to a later day moves nothing more.
+  await beans.correctRoast(db, { roastId: r.roastId, date: "2026-12-05", greenG: 420, roastedG: 350, storeG: 350, onlineG: 0, reason: "計量" }, { ...CH, requestId: rid(), now: day(5) + 3000 });
+  assert.equal((await stock(bean)).greenG, 2580);
+  await beans.correctRoast(db, { roastId: r.roastId, date: "2026-12-06", greenG: 420, roastedG: 350, storeG: 350, onlineG: 0, reason: "日付" }, { ...CH, requestId: rid(), now: day(6) });
+  assert.equal((await stock(bean)).greenG, 2580);
+  // Void: the 420 g come back once.
+  await beans.correctRoast(db, { roastId: r.roastId, void: true, reason: "テスト" }, { ...CH, requestId: rid(), now: day(6) + 1000 });
+  assert.equal((await stock(bean)).greenG, 3000);
+});
