@@ -25,7 +25,7 @@ export const authApi = {
   revoke: (scope) => request("POST", "/auth/sessions/revoke", { scope }),
 };
 
-// ---- WebAuthn in the browser (no library: base64url ⇄ bytes around navigator.credentials) ----------------------------
+// ---- WebAuthn (base64url ⇄ bytes)
 const toBytes = (s) => Uint8Array.from(atob(String(s).replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(String(s).length / 4) * 4, "=")), (c) => c.charCodeAt(0));
 const toB64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
@@ -66,7 +66,7 @@ export function deviceLabel() {
   return "この端末";
 }
 
-// ---- Words ---------------------------------------------------------------------------------------------------------
+// ---- Words
 export const USAGE_TEXT = { brew: "店舗で使用（抽出）", tasting: "試飲", waste: "廃棄" };
 export const POOL_TEXT = { store: "店舗用", online: "オンライン販売用" };
 export const OP_TEXT = { roast: "焙煎", roast_correct: "焙煎の訂正", roast_void: "焙煎の取り消し", brew: "店舗で使用", tasting: "試飲", waste: "廃棄",
