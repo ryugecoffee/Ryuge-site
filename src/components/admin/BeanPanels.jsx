@@ -3,8 +3,7 @@ import { beanError } from "../../lib/beanAdmin";
 import { beanName, errorText, jstToday, newRequestId } from "../../lib/subscriptionShippingAdmin";
 import { BEAN_ERROR_TEXT, CHANNEL_TEXT, OP_TEXT, POOL_TEXT, REASON_TEXT, USAGE_TEXT, beanApi, g, when } from "../../lib/shopAdmin";
 
-// 豆の在庫台帳 (server/bean-ops.js): 概要・生豆・焙煎記録・店舗用・オンライン販売用・在庫履歴. Changes are the CEO's only (the
-// server refuses everyone else); every check (stock never negative, loss rate, double reports) is the server's.
+// 豆の在庫台帳 (server/bean-ops.js). Changes are the CEO's only; every check is the server's.
 
 // One request id per form until it succeeds: a double tap or a retry after a network error is applied once.
 function useAction(onSignedOut, onDone) {
@@ -59,7 +58,7 @@ const Note = ({ value, onChange, label = "備考（任意）" }) => (
 );
 const ReadOnly = ({ owner }) => (!owner ? <p className="subm-note">閲覧のみです（登録・変更は CEO のアカウントで行います）。</p> : null);
 
-// ---- 概要 ------------------------------------------------------------------------------------------------------------
+// ---- 概要
 export function OverviewPanel({ data, owner, reload, onSignedOut, onOpen }) {
   if (!data) return null;
   const beansWithStock = data.beans.filter((b) => b.greenG || b.storeG || b.onlineG);
@@ -129,7 +128,7 @@ function QuickReport({ owner, reload, onSignedOut }) {
   );
 }
 
-// ---- 生豆在庫 ---------------------------------------------------------------------------------------------------------
+// ---- 生豆在庫
 export function GreenPanel({ data, owner, reload, onSignedOut }) {
   const [f, setF] = useState({ beanId: "", kind: "count", grams: "", note: "" });
   const { state, run } = useAction(onSignedOut, () => { setF({ ...f, grams: "", note: "" }); reload(); });
@@ -164,7 +163,7 @@ export function GreenPanel({ data, owner, reload, onSignedOut }) {
   </>);
 }
 
-// ---- 焙煎記録 --------------------------------------------------------------------------------------------------------
+// ---- 焙煎記録
 const figures = (green, roasted) => {
   const a = int(green); const b = int(roasted);
   if (!(a > 0 && b > 0 && b < a)) return null;
@@ -283,7 +282,7 @@ function RoastItem({ r, owner, beans, onSignedOut, onChanged }) {
   );
 }
 
-// ---- 店舗用在庫 ------------------------------------------------------------------------------------------------------
+// ---- 店舗用在庫
 export function StorePanel({ data, owner, reload, onSignedOut }) {
   const [u, setU] = useState({ date: jstToday(), beanId: "", kind: "brew", grams: "", note: "" });
   const [t, setT] = useState({ beanId: "", from: "store", to: "online", grams: "", note: "" });
@@ -344,7 +343,7 @@ export function StorePanel({ data, owner, reload, onSignedOut }) {
   </>);
 }
 
-// ---- 商品・オンライン販売在庫 ------------------------------------------------------------------------------------------
+// ---- 商品・オンライン販売在庫
 export function OnlinePanel({ data, owner, reload, onSignedOut }) {
   const [p, setP] = useState({ beanId: "", sku: "", bags: "" });
   const pack = useAction(onSignedOut, () => { setP({ ...p, bags: "" }); reload(); });
@@ -420,7 +419,7 @@ function WasteOnline({ beans, action }) {
   );
 }
 
-// ---- 在庫履歴 --------------------------------------------------------------------------------------------------------
+// ---- 在庫履歴
 const change = (c = {}) => [["greenG", "生豆"], ["storeG", "店舗用"], ["onlineG", "オンライン用"]].filter(([k]) => c[k]).map(([k, v]) => `${v} ${c[k] > 0 ? "+" : ""}${c[k]}g`).join("・");
 export function LedgerPanel({ data, onSignedOut }) {
   const [beanId, setBeanId] = useState("");
