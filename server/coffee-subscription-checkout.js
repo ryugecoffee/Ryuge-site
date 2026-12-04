@@ -27,7 +27,7 @@ function configFrom(env = process.env) {
   const firstPriceId = env.STRIPE_PRICE_COFFEE_SUB_FIRST;
   const complete = Object.values(priceIds).every((id) => /^price_[A-Za-z0-9]+$/.test(String(id || ""))) && /^price_[A-Za-z0-9]+$/.test(String(firstPriceId || ""));
   return { enabled: env.COFFEE_SUBSCRIPTION_ENABLED === "true" && complete, priceIds, firstPriceId,
-    siteUrl: String(env.SITE_URL || "https://ryuge.biz").replace(/\/+$/, "") };
+    siteUrl: String(env.SITE_URL || "https://coffee.ryuge.biz").replace(/\/+$/, "") };
 }
 
 class CheckoutError extends Error {

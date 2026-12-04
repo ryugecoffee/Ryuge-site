@@ -368,7 +368,7 @@ async function sendUnifiedReceiptEmail(type, data) {
           <td style="padding:40px 48px;border-top:1px solid #1e1e1e;margin-top:32px;">
             <p style="margin:0;font-size:12px;color:#444;line-height:1.7;">
               Ryuge Coffee<br>
-              <a href="https://ryuge.biz" style="color:#555;text-decoration:none;">ryuge.biz</a>
+              <a href="https://coffee.ryuge.biz" style="color:#555;text-decoration:none;">coffee.ryuge.biz</a>
             </p>
           </td>
         </tr>

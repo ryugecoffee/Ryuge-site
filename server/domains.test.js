@@ -35,9 +35,10 @@ test("payments, webhooks and customer links do not depend on the host the shop w
   // The browser talks to the one payment server whatever the host; its CORS allows any origin (no cookies are used).
   assert.match(read("src", "lib", "paymentEnv.js"), /"https:\/\/ryuge-site\.onrender\.com"/);
   assert.match(read("server", "index.js"), /app\.use\(cors\(\)\);/);
-  // Stripe Checkout (定期便) returns, and mails link, to the one configured SITE_URL (ryuge.biz), not the request's host.
+  // Stripe Checkout (定期便) returns, and mails link, to the one configured SITE_URL, not the request's host; unset, the
+  // shop's official address (coffee.ryuge.biz), never ryuge.biz, which becomes the corporate site.
   const checkout = read("server", "coffee-subscription-checkout.js");
-  assert.match(checkout, /siteUrl: String\(env\.SITE_URL \|\| "https:\/\/ryuge\.biz"\)/);
+  assert.match(checkout, /siteUrl: String\(env\.SITE_URL \|\| "https:\/\/coffee\.ryuge\.biz"\)/);
   // 2026-12-04: the admin sign-in links open coffee.ryuge.biz/admin (a fixed address, never the request's host).
   const staff = read("server", "shop-staff-auth.js");
   assert.match(staff, /String\(env\.ADMIN_SITE_URL \|\| "https:\/\/coffee\.ryuge\.biz"\)/);
@@ -64,4 +65,20 @@ test("every page sets its canonical and og:url from canonical.js", () => {
   // Link previews use a photograph that exists.
   for (const m of html.matchAll(/https:\/\/coffee\.ryuge\.biz(\/images\/[^"]+)"/g))
     assert.ok(fs.existsSync(path.join(root, "public", m[1])), m[1]);
+});
+
+test("the legal notice and the order mail name the shop's own address, coffee.ryuge.biz, not the corporate ryuge.biz", async () => {
+  const legal = read("src", "pages", "LegalNotice.jsx");
+  assert.match(legal, /<strong>\{t\.url\}<\/strong><br \/>https:\/\/coffee\.ryuge\.biz<\/p>/);
+  assert.doesNotMatch(legal, /https:\/\/(www\.)?ryuge\.biz/);
+  const server = read("server", "index.js");
+  assert.match(server, /<a href="https:\/\/coffee\.ryuge\.biz"[^>]*>coffee\.ryuge\.biz<\/a>/);
+  assert.doesNotMatch(server, /href="https:\/\/(www\.)?ryuge\.biz/);
+  const { configFrom: checkout } = require("./coffee-subscription-checkout.js");
+  const { configFrom: staff } = require("./shop-staff-auth.js");
+  assert.equal(checkout({}).siteUrl, "https://coffee.ryuge.biz");
+  // Admin sign-in links: coffee.ryuge.biz (the admin page's own address), even when SITE_URL is set to another host.
+  assert.equal(staff({}).adminUrl, "https://coffee.ryuge.biz");
+  assert.equal(staff({ SITE_URL: "https://ryuge.biz" }).adminUrl, "https://coffee.ryuge.biz");
+  assert.equal(checkout({ SITE_URL: "https://example.test/" }).siteUrl, "https://example.test");
 });
