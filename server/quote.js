@@ -28,7 +28,15 @@ const SUBSIDY = Object.freeze({ rate: 0.3, maxYen: 1000 });
 const COUPONS = Object.freeze({
   WELCOME10: { type: "percent", value: 10, label: "10% OFF" },
   FREESHIP: { type: "shipping", value: 100, label: "送料補助" },
+  // 2026-12-04: 15% off the goods only (shipping is not discounted); no expiry, no usage limit.
+  "BRITISH!!!": { type: "percent", value: 15, label: "15% OFF" },
 });
+
+// The code as the customer typed it -> its key in COUPONS ("" if none). NFKC so full-width input (ＢＲＩＴＩＳＨ！！！) matches.
+function couponKey(couponCode) {
+  const code = String(couponCode || "").normalize("NFKC").trim().toUpperCase();
+  return Object.prototype.hasOwnProperty.call(COUPONS, code) ? code : "";
+}
 
 class QuoteError extends Error {
   constructor(code, { contact = false, status = 400 } = {}) {
@@ -81,9 +89,9 @@ function internationalShipping(items, countryCode, international = INTERNATIONAL
 }
 
 function applyCoupon(subtotal, shipping, couponCode) {
-  const coupon = couponCode ? COUPONS[String(couponCode).trim().toUpperCase()] : null;
-  if (!coupon) return { subtotal, shipping, coupon: "" };
-  const code = String(couponCode).trim().toUpperCase();
+  const code = couponKey(couponCode);
+  if (!code) return { subtotal, shipping, coupon: "" };
+  const coupon = COUPONS[code];
   if (coupon.type === "percent") return { subtotal: subtotal - Math.round(subtotal * (coupon.value / 100)), shipping, coupon: code };
   if (coupon.type === "shipping") return { subtotal, shipping: Math.max(0, shipping - Math.round(shipping * (coupon.value / 100))), coupon: code };
   return { subtotal, shipping, coupon: "" };
@@ -117,6 +125,6 @@ function quoteOrder(cartItems, { countryCode = "JP", prefecture = "", couponCode
 }
 
 module.exports = {
-  quoteOrder, QuoteError, domesticShipping, internationalShipping, japanPostRate, subsidyFor, applyCoupon,
+  quoteOrder, QuoteError, domesticShipping, internationalShipping, japanPostRate, subsidyFor, applyCoupon, couponKey,
   COUPONS, CONTACT_EMAIL, DOMESTIC_FEES, INTERNATIONAL_LIMITS, PROMO_MAX_BAGS, SUBSIDY, PACKAGING_WEIGHT_G,
 };
