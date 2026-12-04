@@ -37,7 +37,7 @@ const notice = require("./shipping-notice");
 const PATH = "/internal/coffee-subscription/fulfillment";
 const OPS = "coffeeSubscriptionFulfillmentOps";
 const LABEL_VIEWS = "coffeeSubscriptionLabelViews";
-const PAGE_PATH = "/admin/subscription-shipping";
+const PAGE_PATH = "/admin"; // 管理画面 (2026-12-04; /admin/shipping and /admin/subscription-shipping still open it)
 const BAGS_PER_DELIVERY = 2;
 // Every delivery (100 g × 2 = 200 g) goes by レターパックライト for now (CEO 2026-11-19; クリックポスト later, once its
 // packing is measured); shipping is in the monthly price. The tracking number is the レターパック one. Each parcel is
@@ -467,6 +467,8 @@ function createRouter({ getDb, getStripe = () => null, notify = async () => {}, 
   require("./order-fulfillment").addRoutes(router, { getDb, sendMail, clock, log, onMailFailed });
   // 商品の販売状態 (販売中・売り切れ・COMING SOON) and roasted stock, behind the same staff sign-in (server/sale-status.js).
   require("./sale-status").addRoutes(router, { getDb, clock, log });
+  // 豆の在庫台帳（生豆・焙煎・店舗用・オンライン用）, behind the same sign-in; changes by the owner only (server/bean-ops.js).
+  require("./bean-ops").addRoutes(router, { getDb, clock, log, env });
   return router;
 }
 

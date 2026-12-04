@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import OrderShippingPanel from "../components/OrderShippingPanel";
-import ProductSalesPanel from "../components/ProductSalesPanel";
+import ProductBoard from "../components/admin/ProductBoard";
+import { LedgerPanel, RoastPanel } from "../components/admin/BeanPanels";
+import { useBeanOverview } from "../lib/beanAdmin";
+import SecurityPanel, { PasskeySignIn } from "../components/admin/SecurityPanel";
+import { authApi } from "../lib/shopAdmin";
 import {
   MAIL_TEXT, SUBSCRIPTION_METHODS, BLOCKER_TEXT, HOLD_TEXT, METHOD_TEXT, STATUS_TEXT, addDays, beanName, dayLabel, errorText, jstInputToIso, jstToday, monthLabel, newRequestId, shipmentLabel,
   shippingApi, staffSession,
@@ -19,7 +23,7 @@ function useRequestIds() {
   };
 }
 
-function SignIn({ message }) {
+function SignIn({ message, onSignedIn }) {
   const [email, setEmail] = useState("");
   const [state, setState] = useState({ busy: false, sent: false, message: "" });
   async function submit(event) {
@@ -28,10 +32,11 @@ function SignIn({ message }) {
     const r = await shippingApi.login(email);
     setState(r.status === 200 ? { busy: false, sent: true, message: "" } : { busy: false, sent: false, message: errorText(r.body.error) });
   }
-  return (
+  return (<>
+    <PasskeySignIn onSignedIn={onSignedIn} />
     <form className="subm-card" onSubmit={submit}>
-      <h2>発送管理にログイン</h2>
-      <p className="subm-text">登録された店舗スタッフのメールアドレスを入力してください。ログイン用のリンクをお送りします（15分間有効・1回限り）。ログイン後は2時間有効で、このタブを閉じると消えます。</p>
+      <h2>メールのリンクでログイン</h2>
+      <p className="subm-text">登録された店舗スタッフのメールアドレスを入力してください。ログイン用のリンクをお送りします（15分間有効・1回限り）。ログイン後は2時間有効で、このタブを閉じると消えます。パスキーの登録や、端末をなくしたときもこちらから。</p>
       {(state.message || message) && <p className="subm-alert" role="alert">{state.message || message}</p>}
       {state.sent ? <p className="subm-ok" role="status">登録されたアドレスの場合、ログイン用のリンクをお送りしました。メールをご確認ください。</p> : (
         <>
@@ -42,7 +47,7 @@ function SignIn({ message }) {
         </>
       )}
     </form>
-  );
+  </>);
 }
 
 function StockCard({ stock }) {
@@ -300,14 +305,30 @@ function EmailCancel({ onSignedOut }) {
 
 const FILTERS = { todo: "対応が必要", all: "すべて", shipped: "発送済み" };
 
-const TABS = { orders: "通常注文", subscriptions: "定期便", products: "商品の販売状態" };
+// 管理画面 (2026-12-04): 商品 (every product as a card; the work on one opens beside it), 注文, 定期便, 焙煎記録, 履歴, 設定.
+// The tab is kept in the address (?tab=…); the earlier tabs (products, overview, green, store, online) open 商品.
+const TABS = { products: "商品", orders: "注文", subscriptions: "定期便", roasts: "焙煎記録", ledger: "履歴", security: "設定" };
+const OLD_TABS = { overview: "products", green: "products", store: "products", online: "products" };
+
+// 焙煎記録 and 履歴 share one load of the bean overview (grams and bags).
+function BeanTabs({ tab, owner, onSignedOut }) {
+  const { data, message, load } = useBeanOverview(onSignedOut);
+  const props = { data, owner, reload: load, onSignedOut };
+  return (<>
+    {message && <p className="subm-alert" role="alert">{message}</p>}
+    {!data && !message && <p className="subm-text">読み込み中…</p>}
+    {tab === "roasts" && <RoastPanel {...props} />}
+    {tab === "ledger" && <LedgerPanel {...props} />}
+  </>);
+}
 
 export default function SubscriptionShippingAdminPage() {
   const [signedIn, setSignedIn] = useState(() => Boolean(staffSession.get()));
   // 通常注文 and 珈琲の定期便 on one page (the tab is kept in the address: ?tab=subscriptions).
   const [tab, setTab] = useState(() => {
     const asked = new URLSearchParams(window.location.search).get("tab");
-    return asked === "subscriptions" || asked === "products" ? asked : "orders";
+    const tab = OLD_TABS[asked] || asked;
+    return Object.prototype.hasOwnProperty.call(TABS, tab) ? tab : "products";
   });
   const chooseTab = (k) => {
     setTab(k);
@@ -320,6 +341,7 @@ export default function SubscriptionShippingAdminPage() {
   const [work, setWork] = useState(null);
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
+  const [owner, setOwner] = useState(false);
 
   useEffect(() => {
     const meta = document.createElement("meta");
@@ -328,7 +350,14 @@ export default function SubscriptionShippingAdminPage() {
     return () => meta.remove();
   }, []);
 
-  const signedOut = useCallback((text) => { staffSession.clear(); setSignedIn(false); setWork(null); setMessage(text || ""); }, []);
+  const signedOut = useCallback((text) => { staffSession.clear(); setSignedIn(false); setWork(null); setOwner(false); setMessage(text || ""); }, []);
+  // Whether the signed-in account is the CEO's (changes to the bean ledger and passkeys are the CEO's only; the server decides).
+  useEffect(() => {
+    if (!signedIn) return undefined;
+    let alive = true;
+    authApi.security().then((r) => { if (alive && r.status === 200) setOwner(r.body.owner === true); });
+    return () => { alive = false; };
+  }, [signedIn]);
   const apply = useCallback((r) => {
     setLoading(false);
     if (r.status === 200) { setWork(r.body); setMessage(""); return; }
@@ -372,10 +401,10 @@ export default function SubscriptionShippingAdminPage() {
   if (!signedIn) {
     return (
       <div className="legal-page-shell">
-        <main className="legal-main">
-          <div className="legal-document subm ship-admin">
-            <h1>発送管理（通常注文・定期便）</h1>
-            <SignIn message={message} />
+        <main className="adm-main">
+          <div className="subm ship-admin adm adm-signin">
+            <h1>管理画面</h1>
+            <SignIn message={message} onSignedIn={() => { setMessage(""); setSignedIn(true); }} />
           </div>
         </main>
       </div>
@@ -384,15 +413,18 @@ export default function SubscriptionShippingAdminPage() {
   const shown = (work?.deliveries || []).filter((d) => filter === "all" || (filter === "shipped" ? d.status === "shipped" : d.status !== "shipped"));
   return (
     <div className="legal-page-shell">
-    <main className="legal-main">
-    <div className="legal-document subm ship-admin">
-      <h1>発送管理</h1>
-      <div className="subm-choices ship-filter" role="tablist" aria-label="注文の種類">
-        {Object.entries(TABS).map(([k, v]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={`subm-choice${tab === k ? " active" : ""}`} onClick={() => chooseTab(k)}>{v}</button>)}
-        <button className="subm-secondary" type="button" onClick={signOut}>ログアウト</button>
+    <main className="adm-main">
+    <div className="subm ship-admin adm">
+      <div className="adm-top">
+        <nav className="adm-tabs" role="tablist" aria-label="管理画面のメニュー">
+          {Object.entries(TABS).map(([k, v]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={`adm-tab${tab === k ? " active" : ""}`} onClick={() => chooseTab(k)}>{v}</button>)}
+        </nav>
+        <button className="adm-signout" type="button" onClick={signOut}>ログアウト</button>
       </div>
+      {tab === "products" && <ProductBoard owner={owner} onSignedOut={signedOut} onOpen={chooseTab} />}
+      {(tab === "roasts" || tab === "ledger") && <BeanTabs tab={tab} owner={owner} onSignedOut={signedOut} />}
+      {tab === "security" && <SecurityPanel onSignedOut={signedOut} />}
       {tab === "orders" && <OrderShippingPanel onSignedOut={signedOut} />}
-      {tab === "products" && <ProductSalesPanel onSignedOut={signedOut} />}
       {tab === "subscriptions" && (<>
       <p className="subm-note">2種類の豆を選んで「発送準備」（在庫を1袋ずつ確保）→ 梱包 →「発送済みにする」（ここで在庫が減ります）。土日祝の発送日は翌営業日に移っています。</p>
       <form className="ship-toolbar" onSubmit={(e) => { e.preventDefault(); load(); }}>

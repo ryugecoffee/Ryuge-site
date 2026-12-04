@@ -16,6 +16,7 @@ const orders = require("./orders");
 const initialStock = require("./initial-stock");
 const featuredStock = require("./featured-stock");
 const productTransfers = require("./product-transfers");
+const beanStock = require("./bean-stock");
 const saleStatus = require("./sale-status");
 const { orderNotice } = require("./order-notice");
 const refunds = require("./refunds");
@@ -510,6 +511,18 @@ if (INVENTORY_ENABLED) {
       .catch((error) => console.error("Product stock transfer (top-up) failed:", error.message));
   }, 5 * 60 * 1000).unref?.();
 }
+// Roasts approved in the pull request that added the bean ledger (server/approved-bean-records.js): recorded once after the
+// deploy, independent of the inventory switch (grams for the shop only; never the bags on sale). Retried a few times.
+{
+  const approvedRoasts = require("./approved-bean-records");
+  const applyRoasts = (attempt) => approvedRoasts.applyApprovedRoasts(db)
+    .then((results) => console.log("Approved roasts:", JSON.stringify(results)))
+    .catch((error) => {
+      console.error("Approved roasts failed:", String(error?.message || "").slice(0, 120));
+      if (attempt < 5) setTimeout(() => applyRoasts(attempt + 1), 60 * 1000).unref?.();
+    });
+  setTimeout(() => applyRoasts(1), 8 * 1000).unref?.();
+}
 // Factory notices: shipping deadlines (due today/tomorrow, or past) and the retry of unsent notices, every 30 minutes.
 if (FACTORY_NOTIFY_ON) setInterval(() => factoryNotice(() => storeEvents.sweep(db)), 30 * 60 * 1000).unref?.();
 
@@ -644,7 +657,10 @@ app.get("/inventory/availability", async (req, res) => {
     // 販売中 / 売り切れ / COMING SOON of the products under sale control (server/sale-status.js); the store shows it.
     let saleStatuses = {};
     try { saleStatuses = await saleStatus.publicStatuses(db, ids); } catch { saleStatuses = Object.fromEntries(ids.filter((id) => saleStatus.isControlled(id)).map((id) => [id, "unknown"])); }
-    return res.json({ enabled: true, quantities, saleStatuses });
+    // 受注後焙煎 (server/bean-stock.js): products whose bags on sale are still to be roasted after the order; the store says so.
+    let roastToOrder = [];
+    try { roastToOrder = Object.entries(await beanStock.roastToOrder(db, { skus: ids })).filter(([, r]) => r.open > 0).map(([sku]) => sku); } catch { roastToOrder = []; }
+    return res.json({ enabled: true, quantities, saleStatuses, roastToOrder });
   } catch {
     return res.status(500).json({ error: "INVENTORY_UNAVAILABLE" });
   }

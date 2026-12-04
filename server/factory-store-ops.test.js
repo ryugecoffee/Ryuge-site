@@ -331,15 +331,16 @@ test("inventory.status: the numbers, the 定期便 needs and open orders, withou
   assert.deepEqual(Object.keys(answer).sort(), ["adjustments", "asOf", "checks", "items", "lots", "ok", "openOrders", "subscriptions", "transfers"]);
   assert.equal(answer.asOf, new Date(NOW).toISOString());
   const item = (sku) => answer.items.find((i) => i.sku === sku);
+  // 2026-12-04: unroastedBags = bags of 受注後焙煎 not yet roasted (part of ready; server/bean-stock.js offerRoastToOrder).
   assert.deepEqual(item("enma-jimma"), { sku: "enma-jimma", name: "閻魔　エチオピア ジンマ", kind: "beans", forSale: true, featured: false, lot: null,
-    ready: 12, held: 1, sold: 2, available: 11, state: "in_stock", saleStatus: null, storefront: "on_sale" });
+    ready: 12, held: 1, sold: 2, heldBy: { checkout: 0, subscription: 1 }, available: 11, state: "in_stock", saleStatus: null, storefront: "on_sale", unroastedBags: 0 });
   // 2026-11-30: Guatemala left the slot (now 禅の深煎り（ペルー））: its earlier featured SKU is not sold (its bags go back to the
   // regular product, server/featured-stock.js), and the regular Guatemala is on sale again at ¥1,500.
   assert.deepEqual([item("enma-featured-quequesques").featured, item("enma-featured-quequesques").forSale, item("enma-featured-quequesques").available], [true, false, 13]);
   assert.deepEqual([item("enma-quequesques").featured, item("enma-quequesques").state, item("enma-quequesques").available], [false, "in_stock", 4]);
   assert.equal(item("enma-featured-quequesques").name, item("enma-quequesques").name, "the same product name");
   assert.deepEqual(item("enma-featured-andes-blue"), { sku: "enma-featured-andes-blue", name: "閻魔　ペルー アンデスブルー", kind: "beans", forSale: false, featured: true,
-    lot: null, ready: 2, held: 0, sold: 5, available: 2, state: "not_for_sale", saleStatus: null, storefront: "hidden" });
+    lot: null, ready: 2, held: 0, sold: 5, heldBy: { checkout: 0, subscription: 0 }, available: 2, state: "not_for_sale", saleStatus: null, storefront: "hidden", unroastedBags: 0 });
   // 2026-11-30: what the store shows, as the store page and the admin page (server/sale-status.js storefrontState).
   assert.equal(item("enma-quequesques").storefront, "on_sale", "back on the regular shelf");
   assert.deepEqual([item("enma-zen-andes-blue").storefront, item("enma-featured-zen-andes-blue").storefront], ["hidden", "sold_out"], "the slot's regular product is not listed; the slot has no record in this ledger");
@@ -489,10 +490,10 @@ test("inventory.status: contracts are counted once each, by their current state"
 test("factory.features: the switches as booleans only, for a valid signed call; nothing else is read or changed", async (t) => {
   const on = { ...BASE_ENV, FACTORY_STORE_READ_ENABLED: "true", INVENTORY_ENABLED: "true" };
   const cases = [
-    [BASE_ENV, { storeRead: false, subscriptionRead: false, storeShip: false, refundOps: false, inventory: false }],
-    [on, { storeRead: true, subscriptionRead: false, storeShip: false, refundOps: false, inventory: true }],
-    [{ ...on, FACTORY_SUBSCRIPTION_READ_ENABLED: "TRUE", FACTORY_STORE_SHIP_ENABLED: "yes" }, { storeRead: true, subscriptionRead: false, storeShip: false, refundOps: false, inventory: true }],
-    [{ ...on, FACTORY_SUBSCRIPTION_READ_ENABLED: "true", FACTORY_STORE_SHIP_ENABLED: "true", FACTORY_REFUND_OPS_ENABLED: "true" }, { storeRead: true, subscriptionRead: true, storeShip: true, refundOps: true, inventory: true }],
+    [BASE_ENV, { storeRead: false, subscriptionRead: false, storeShip: false, refundOps: false, inventory: false, beanReport: true }],
+    [on, { storeRead: true, subscriptionRead: false, storeShip: false, refundOps: false, inventory: true, beanReport: true }],
+    [{ ...on, FACTORY_SUBSCRIPTION_READ_ENABLED: "TRUE", FACTORY_STORE_SHIP_ENABLED: "yes" }, { storeRead: true, subscriptionRead: false, storeShip: false, refundOps: false, inventory: true, beanReport: true }],
+    [{ ...on, FACTORY_SUBSCRIPTION_READ_ENABLED: "true", FACTORY_STORE_SHIP_ENABLED: "true", FACTORY_REFUND_OPS_ENABLED: "true" }, { storeRead: true, subscriptionRead: true, storeShip: true, refundOps: true, inventory: true, beanReport: true }],
   ];
   for (const [env, want] of cases) {
     const { db, sent, call } = await apiServer(t, env);

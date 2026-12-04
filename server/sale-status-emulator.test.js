@@ -55,6 +55,7 @@ test("COMING SOON → roasted stock → on sale, on real Firestore; a double cli
   const tag = crypto.randomUUID().slice(0, 8);
   await db.collection("inventory").doc(GEISHA).delete();
   await db.collection(sale.COLLECTION).doc(GEISHA).delete();
+  await db.collection("roastToOrder").doc(GEISHA).delete(); // left by the bean ledger tests on the same emulator
   assert.equal((await sale.publicStatuses(db, [GEISHA]))[GEISHA], "coming_soon");
   await assert.rejects(sale.setStatus(db, { sku: GEISHA, status: "on_sale", requestId: `status-on-${tag}-1`, actor: ACTOR }), /ON_SALE_NEEDS_STOCK/);
   const twice = await Promise.all([1, 2].map(() => sale.registerRoastedStock(db, { sku: GEISHA, quantity: 8, requestId: `roast-${tag}`, actor: ACTOR })));

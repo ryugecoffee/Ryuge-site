@@ -9,6 +9,13 @@ import { PRODUCT_DATA, PRODUCT_SECTIONS, DETAIL_TEXT, ROAST_LEVEL, SUBSCRIPTIONS
 import CoffeeSubscriptionDetail from "../components/CoffeeSubscriptionDetail";
 import { useCart } from "../CartContext";
 import { INVENTORY_MANAGED_SKUS, stockStatusOf, needsRecheck } from "../lib/saleState";
+
+// 受注後焙煎: shown on a product whose bags are roasted after the order (the shop's shipping promise, ShippingPage.jsx).
+const ROAST_TO_ORDER_NOTICE = {
+  ja: "ご注文をいただいてから焙煎します。ご注文から3営業日以内に発送します。",
+  en: "Roasted after you order. Ships within 3 business days of your order.",
+  es: "Lo tostamos después de su pedido. Se envía en un plazo de 3 días hábiles.",
+};
 import { updateProductJsonLd } from "../lib/seo";
 import { trackViewItem } from "../lib/analytics";
 
@@ -107,6 +114,8 @@ export default function ProductsPage({ lang }) {
   // 販売中 / 売り切れ / COMING SOON of the products under sale control (saleControl), as staff set it on the payment
   // server (server/sale-status.js). Until it answers, productData's own default is shown.
   const [saleStatuses, setSaleStatuses] = useState(null);
+  // 受注後焙煎 (server/bean-stock.js): products whose bags are roasted after the order; the detail says so.
+  const [roastToOrder, setRoastToOrder] = useState([]);
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
@@ -131,6 +140,7 @@ export default function ProductsPage({ lang }) {
       setInventoryAvailability(result.kind === "enabled" ? result.quantities : null);
       const statuses = result.kind === "enabled" && body?.saleStatuses && typeof body.saleStatuses === "object" ? body.saleStatuses : null;
       setSaleStatuses(statuses);
+      setRoastToOrder(result.kind === "enabled" && Array.isArray(body?.roastToOrder) ? body.roastToOrder.filter((id) => typeof id === "string") : []);
       // 在庫確認中 never stays: an incomplete answer, or a sale status the server could not read, is asked again in 5 s
       // (then every 30 s as usual).
       window.clearTimeout(retryId);
@@ -574,6 +584,9 @@ export default function ProductsPage({ lang }) {
                         {stockStatus(activeItem) === "comingSoon" && activeItem.comingSoonNotice
                           ? <p className="product-detail-notice">{loc(activeItem.comingSoonNotice, lang)}</p>
                           : activeItem.notice && <p className="product-detail-notice">{loc(activeItem.notice, lang)}</p>}
+                        {/* 受注後焙煎: said once — a product whose own notice already says it (Panama, Kenya) keeps that one. */}
+                        {stockStatus(activeItem) !== "comingSoon" && roastToOrder.includes(activeItem.id) && !activeItem.notice
+                          && <p className="product-detail-notice" data-roast-to-order="true">{loc(ROAST_TO_ORDER_NOTICE, lang)}</p>}
                       </header>
 
                       {(activeItem.category === "bag" || activeItem.category === "tea-bag") && (

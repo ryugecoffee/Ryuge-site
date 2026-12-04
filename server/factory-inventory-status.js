@@ -250,6 +250,8 @@ async function status(db, { lowThreshold = DEFAULT_LOW, now = Date.now(), invent
     saleStatus.storefrontFlags().catch(() => null),
     productTransfers.transferStatus(db).catch(() => null),
   ]);
+  // 受注後焙煎 (server/bean-stock.js): bags on sale that are not roasted yet (null if it cannot be read).
+  const unroasted = await require("./bean-stock").roastToOrder(db, { catalog }).catch(() => null);
   const stock = Object.fromEntries(managed.map((sku, i) => [sku, countsOf(stockSnaps[i])]));
   for (const d of featuredSnaps.docs) if (!(d.id in stock) && sourceOfFeaturedSku(d.id)) stock[d.id] = countsOf(d);
   const lots = Object.fromEntries(catalogLots.map((lot, i) => [lot, countsOf(lotSnaps[i])]));
@@ -277,7 +279,11 @@ async function status(db, { lowThreshold = DEFAULT_LOW, now = Date.now(), invent
     const forSale = controlled ? sale === "on_sale" : p?.availableForSale === true;
     // storefront: what the store shows now (the same rules as the store page and the admin page).
     return { sku, name: name(sku), kind: p?.kind || "beans", forSale, featured: p ? p.featured === true : true, lot,
-      ready: c ? c.ready : 0, held: c ? c.held : 0, sold: c ? c.sold : 0, available, state: stateOf({ forSale, available }, lowThreshold),
+      ready: c ? c.ready : 0, held: c ? c.held : 0, sold: c ? c.sold : 0,
+      // 確保の内訳 (2026-12-02): bags held by open checkouts (決済中) and by 定期便 deliveries being prepared, from the open records.
+      heldBy: { checkout: held.skus.get(sku)?.checkout || 0, subscription: held.skus.get(sku)?.subscription || 0 },
+      available, state: stateOf({ forSale, available }, lowThreshold),
+      unroastedBags: unroasted ? unroasted[sku]?.open || 0 : null,
       saleStatus: controlled ? sale || "unknown" : null, storefront: flags ? saleStatus.storefrontState({ sku, flags, sale, available, catalog, inventoryEnabled }) : "unknown" };
   });
   const lotRows = Object.keys(lots).map((lot) => {
