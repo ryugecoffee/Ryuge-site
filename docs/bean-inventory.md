@@ -47,18 +47,8 @@
 
 ## 4. パスキー（管理画面のログイン）
 
-- CEO（`SHOP_OWNER_EMAIL`。`SHOP_STAFF_EMAILS` にも含まれていること）だけが登録・利用できます。ほかのスタッフは従来のメールリンクです。
-- 登録：メールのログインリンクでログインしてから15分以内のみ（既存の本人確認を経由）。パスキーでのログイン中は登録できません。
-- ログイン：Touch ID・Face ID（ユーザー検証必須）、1回限りのチャレンジ（5分）、署名カウンタの後退を拒否。
-- セッション：最長30日（サーバー側で毎回確認、ハッシュのみ保存）。タブを閉じても保持（ブラウザの localStorage）。
-- 認証・設定タブ：パスキーの一覧・削除（そのパスキーのログインも終了）、「ほかの端末をすべてログアウト」。
-- 端末をなくしたとき：メールのログインリンク（従来どおり、2時間）でログインし、そのパスキーを削除します。
-- 新しいパスキーが登録されるたびに、CEO のアドレスへ通知メールを送ります（メールの乗っ取りによる第三者の登録に気づけるように）。
-- 認証対象ドメイン（RP ID）は `coffee.ryuge.biz`。`ryuge.biz/admin` ではパスキーは使えず、`coffee.ryuge.biz/admin` へのリンクを表示します。
-- `SHOP_OWNER_EMAIL` を外す・変える、またはアドレスを `SHOP_STAFF_EMAILS` から外すと、パスキーのログインは即座に無効になります。
-  ただしパスキーの記録は残るため、同じアドレスを戻すと以前のパスキーも再び使えます。端末を手放した場合は、パスキー自体を削除してください。
-- ログインリンクは全員 `https://coffee.ryuge.biz/admin` で開きます（2026-12-04。お客様向けメールの `SITE_URL` とは別。`ADMIN_SITE_URL` はテスト用）。
-- ログイン・登録の一時記録（`shopPasskeyChallenges`）は使用時に削除し、期限切れのもの（使われなかったチャレンジ・メールのログインリンク）はログインのたびに数件ずつ削除します。期限切れのセッションも「認証・設定」を開いたとき・失効のときに削除します。このため Firestore の TTL ポリシーは不要です（設定作業も費用も発生しません。TTL 自体は無料ですが、設定に CEO の GCP 操作が要るため採用していません）。
+2026-12-04 から、管理画面のログインは CEO のパスキーだけです。メールのログインリンクは、パスキーをなくしたときの復旧用です（Render の `SHOP_EMAIL_RECOVERY_UNTIL` で最長72時間だけ開きます）。
+仕組みと復旧手順は `docs/admin-login-recovery.md` を参照してください。
 
 ## 4.1 本日の焙煎（承認済みの一度だけの記録）
 
@@ -96,6 +86,7 @@
 | `SHOP_OWNER_EMAIL` | 店舗の連絡先アドレス（特商法表記と同じ `server/quote.js` の CONTACT_EMAIL）。**`SHOP_STAFF_EMAILS` に含まれる場合だけ** CEO として扱う | パスキーと豆の在庫の変更ができる CEO |
 | `FACTORY_BEAN_OPS_ENABLED` | 有効。`false` で停止（緊急停止用） | ChatGPT からの焙煎・店舗使用の報告（`beans.report`）と記録（`beans.record`） |
 | `ADMIN_SITE_URL` | `https://coffee.ryuge.biz` | ログインリンクの宛先（テスト用） |
+| `SHOP_EMAIL_RECOVERY_UNTIL` | 未設定（メールログイン停止） | パスキーをなくしたときの一時的な復旧（`docs/admin-login-recovery.md`） |
 | `PASSKEY_RP_ID` / `PASSKEY_ORIGINS` | `coffee.ryuge.biz` | ステージングで試す場合のみ |
 
 公開後、`POST /internal/coffee-subscription/fulfillment/auth/passkey/login/options` が 404 `PASSKEY_DISABLED` を返す場合は、CEO のアドレスが `SHOP_STAFF_EMAILS` に入っていません（そのときだけ Render で追加が必要）。

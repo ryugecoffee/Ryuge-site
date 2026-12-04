@@ -5,10 +5,10 @@ import { BEAN_ERROR_TEXT, PASSKEY_HOST, authApi, createPasskey, deviceLabel, onP
 const authError = (code) => BEAN_ERROR_TEXT[code] || errorText(code);
 const canceled = (e) => e?.name === "NotAllowedError" || e?.name === "AbortError";
 
-// The passkey button on the sign-in screen (CEO, coffee.ryuge.biz only). The mailed link stays below it as the recovery route.
+// The passkey button on the sign-in screen (CEO, coffee.ryuge.biz only). The mailed link appears below it only during a recovery.
 export function PasskeySignIn({ onSignedIn }) {
   const [state, setState] = useState({ busy: false, message: "" });
-  if (!passkeySupported()) return null;
+  if (!passkeySupported()) return <p className="subm-note">このブラウザはパスキーに対応していません。Safari または Chrome でお開きください。</p>;
   if (!onPasskeyHost()) {
     return <p className="subm-note">パスキー（Touch ID・Face ID）でのログインは <a href={`https://${PASSKEY_HOST}/admin`}>{PASSKEY_HOST}/admin</a> で使えます。</p>;
   }
@@ -18,7 +18,7 @@ export function PasskeySignIn({ onSignedIn }) {
     if (o.status !== 200) { setState({ busy: false, message: authError(o.body.error) }); return; }
     let response;
     try { response = await getPasskeyAssertion(o.body.options); } catch (e) {
-      setState({ busy: false, message: canceled(e) ? "" : "パスキーを使えませんでした。メールのログインリンクをお使いください。" });
+      setState({ busy: false, message: canceled(e) ? "" : "パスキーを使えませんでした。もう一度お試しください。" });
       return;
     }
     const r = await authApi.login({ challengeId: o.body.challengeId, response });
@@ -89,8 +89,8 @@ export default function SecurityPanel({ onSignedOut }) {
         )}
         {!onPasskeyHost(data.rpId) ? <p className="subm-note">パスキーの登録は <a href={`https://${data.rpId}/admin?tab=security`}>{data.rpId}</a> で行ってください。</p>
           : data.canRegister ? <button className="subm-primary" type="button" disabled={state.busy} onClick={register}>この端末のパスキーを登録</button>
-            : <p className="subm-note">新しいパスキーの登録は、本人確認のため、メールのログインリンクでログインしてから15分以内に行えます（パスキーでのログイン中は登録できません）。</p>}
-        <p className="subm-note">端末をなくしたときは、メールのログインリンクでログインし、ここでそのパスキーを削除してください。</p>
+            : <p className="subm-note">新しいパスキーの登録は、本人確認のため、復旧用のメールログイン（Render で一時的に有効化）でログインしてから15分以内だけ行えます。</p>}
+        <p className="subm-note">端末をなくしたときは、復旧手順（docs/admin-login-recovery.md）でメールログインを一時的に有効にしてログインし、ここでそのパスキーを削除してください。</p>
       </section>
     )}
     <section className="subm-card" aria-label="ログイン中の端末">

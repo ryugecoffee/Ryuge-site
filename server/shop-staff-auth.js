@@ -46,16 +46,28 @@ const adminUrlFrom = (env) => {
   return /^https:\/\/[a-z0-9.-]+$/.test(url) || /^http:\/\/localhost(:\d+)?$/.test(url) ? url : "https://coffee.ryuge.biz";
 };
 
+// メールでのログインは復旧用だけ (2026-12-04): the CEO signs in with a passkey. The mailed link (and with it adding a passkey)
+// works only while SHOP_EMAIL_RECOVERY_UNTIL, set in Render, is a time in the next 72 hours, e.g. 2026-12-05T18:00:00+09:00;
+// unset, past, too far ahead or unreadable: off. Only the CEO's address gets a link, and an email session stops working when
+// the window ends. See docs/admin-login-recovery.md.
+const RECOVERY_MAX_MS = 72 * 60 * 60 * 1000;
+function emailRecoveryOpen(env = process.env, now = Date.now()) {
+  const raw = String(env.SHOP_EMAIL_RECOVERY_UNTIL || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(raw)) return false;
+  const until = Date.parse(raw);
+  return Number.isFinite(until) && until > now && until - now <= RECOVERY_MAX_MS;
+}
+
 // The owner (CEO) and passkeys (2026-12-02), on top of configFrom. The owner must be one of the listed staff: removing the
 // address from SHOP_STAFF_EMAILS still ends everything. Without these fields (configFrom alone) nobody is the owner and
 // every passkey session is refused.
-function ownerConfigFrom(env = process.env) {
+function ownerConfigFrom(env = process.env, now = Date.now()) {
   const base = configFrom(env);
   // Unset: the shop's own CEO address (the contact address on the legal notice, server/quote.js), still only if listed.
   const owner = normalize(env.SHOP_OWNER_EMAIL || require("./quote").CONTACT_EMAIL);
   const ownerKey = EMAIL_RE.test(owner) && base.staffKeys.has(sha(owner)) ? sha(owner) : null;
   // ownerEmail stays on the server (the passkey notice mail); it is never put in an answer.
-  return { ...base, ownerKey, ownerEmail: ownerKey ? owner : null, passkey: passkey.passkeyConfig(env) };
+  return { ...base, ownerKey, ownerEmail: ownerKey ? owner : null, passkey: passkey.passkeyConfig(env), emailRecovery: emailRecoveryOpen(env, now) };
 }
 
 async function takeAllowance(db, key, now) {
@@ -74,6 +86,8 @@ async function requestLogin({ db, config, sendMail, email, linkPath, now }) {
   if (!EMAIL_RE.test(address)) throw new StaffAuthError("EMAIL_REQUIRED");
   const key = sha(address);
   if (!config.staffKeys.has(key)) return { sent: false };
+  // Recovery is the CEO's only (the same answer, no mail, for any other address).
+  if (config.emailRecovery !== undefined && key !== config.ownerKey) return { sent: false };
   if (!(await takeAllowance(db, key, now))) return { sent: false };
   const token = newToken();
   await db.collection(LOGINS).doc(sha(token)).create({ staffKey: key, expiresAt: new Date(now + LOGIN_TTL_MS), usedAt: null, createdAt: new Date(now) });
@@ -95,6 +109,7 @@ async function startSession({ db, config, token, now }) {
     if (login.usedAt) throw new StaffAuthError("LOGIN_LINK_USED", 401);
     if (toMs(login.expiresAt) <= now) throw new StaffAuthError("LOGIN_LINK_EXPIRED", 401);
     if (!config.staffKeys.has(login.staffKey)) throw new StaffAuthError("LOGIN_LINK_INVALID", 401);
+    if (config.emailRecovery !== undefined && login.staffKey !== config.ownerKey) throw new StaffAuthError("LOGIN_LINK_INVALID", 401);
     tx.update(ref, { usedAt: new Date(now) });
     tx.create(db.collection(SESSIONS).doc(sha(sessionToken)), { staffKey: login.staffKey, kind: "email", expiresAt: new Date(now + SESSION_TTL_MS), createdAt: new Date(now) });
   });
@@ -110,6 +125,8 @@ async function authenticate({ db, config, header, now }) {
   const snap = await db.collection(SESSIONS).doc(sha(token)).get();
   if (!snap.exists || toMs(snap.data().expiresAt) <= now || !config.staffKeys.has(snap.data().staffKey)) throw new StaffAuthError("SESSION_EXPIRED", 401);
   const s = snap.data();
+  // An email session works only while the recovery window is open (and is the owner's only).
+  if (s.kind !== "passkey" && config.emailRecovery !== undefined && (!config.emailRecovery || s.staffKey !== config.ownerKey)) throw new StaffAuthError("SESSION_EXPIRED", 401);
   // A passkey session is the owner's only: if the owner address changes, it ends.
   if (s.kind === "passkey" && s.staffKey !== config.ownerKey) throw new StaffAuthError("SESSION_EXPIRED", 401);
   // …and while its passkey exists (a sign-in racing the passkey's deletion leaves no session behind).
@@ -133,23 +150,27 @@ function createAuth({ getDb, sendMail, env = process.env, clock = Date.now, link
     log.error("Staff sign-in failed:", error.message);
     return res.status(500).json({ error: "FAILED" });
   };
-  router.post("/auth/login", async (req, res) => {
+  const config = () => ownerConfigFrom(env, clock());
+  // Which ways to sign in are open now (the page shows the mail form only during a recovery). No account data.
+  router.get("/auth/methods", (_req, res) => { const c = config(); return res.json({ passkey: Boolean(c.ownerKey), emailRecovery: c.emailRecovery && Boolean(c.ownerKey) }); });
+  const recoveryOnly = (_req, res, next) => (config().emailRecovery ? next() : res.status(404).json({ error: "EMAIL_LOGIN_DISABLED" }));
+  router.post("/auth/login", recoveryOnly, async (req, res) => {
     if (!loginLimiter(clientKey(req).key)) return res.status(429).json({ error: "RATE_LIMITED" });
     try {
-      await requestLogin({ db: getDb(), config: ownerConfigFrom(env), sendMail, email: req.body?.email, linkPath, now: clock() });
+      await requestLogin({ db: getDb(), config: config(), sendMail, email: req.body?.email, linkPath, now: clock() });
       return res.json({ ok: true }); // the same answer whether or not the address is listed or a mail was sent
     } catch (error) { return fail(res, error); }
   });
-  router.post("/auth/session", async (req, res) => {
+  router.post("/auth/session", recoveryOnly, async (req, res) => {
     if (!loginLimiter(clientKey(req).key)) return res.status(429).json({ error: "RATE_LIMITED" });
-    try { return res.json(await startSession({ db: getDb(), config: ownerConfigFrom(env), token: req.body?.token, now: clock() })); } catch (error) { return fail(res, error); }
+    try { return res.json(await startSession({ db: getDb(), config: config(), token: req.body?.token, now: clock() })); } catch (error) { return fail(res, error); }
   });
   router.delete("/auth/session", async (req, res) => {
     try { return res.json(await endSession({ db: getDb(), header: req.headers.authorization })); } catch (error) { return fail(res, error); }
   });
   const guard = async (req, res, next) => {
     try {
-      req.staff = await authenticate({ db: getDb(), config: ownerConfigFrom(env), header: req.headers.authorization, now: clock() });
+      req.staff = await authenticate({ db: getDb(), config: config(), header: req.headers.authorization, now: clock() });
       return next();
     } catch (error) { return fail(res, error); }
   };
@@ -160,7 +181,7 @@ function createAuth({ getDb, sendMail, env = process.env, clock = Date.now, link
   };
   // Their own limiter: passkey sign-ins never use up the mailed link's allowance (the shop shares one address).
   const limited = (req, res, next) => (passkeyLimiter(clientKey(req).key) ? next() : res.status(429).json({ error: "RATE_LIMITED" }));
-  const ctx = (req) => ({ db: getDb(), config: ownerConfigFrom(env), sessions: SESSIONS, staff: req.staff, now: clock() });
+  const ctx = (req) => ({ db: getDb(), config: config(), sessions: SESSIONS, staff: req.staff, now: clock() });
   router.post("/auth/passkey/login/options", limited, route((req) => passkey.loginOptions(ctx(req))));
   router.post("/auth/passkey/login", limited, route((req) => passkey.login({ ...ctx(req), challengeId: req.body?.challengeId, response: req.body?.response })));
   router.get("/auth/security", guard, route((req) => passkey.security(ctx(req))));
@@ -172,5 +193,5 @@ function createAuth({ getDb, sendMail, env = process.env, clock = Date.now, link
   return { router, guard };
 }
 
-module.exports = { LOGINS, SESSIONS, LIMITS, LOGIN_TTL_MS, SESSION_TTL_MS, StaffAuthError, configFrom, ownerConfigFrom, requestLogin, startSession, authenticate,
+module.exports = { LOGINS, SESSIONS, LIMITS, LOGIN_TTL_MS, SESSION_TTL_MS, RECOVERY_MAX_MS, StaffAuthError, configFrom, ownerConfigFrom, emailRecoveryOpen, requestLogin, startSession, authenticate,
   endSession, createAuth };

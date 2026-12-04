@@ -131,6 +131,7 @@ on:
       - 'server/shop-passkey*'
       - 'server/approved-bean-records.js'
       - 'server/admin-products.js'
+      - 'docs/admin-login-recovery.md'
       - 'src/components/admin/**'
       - 'src/lib/shopAdmin.js'
       - 'src/lib/beanAdmin.js'
