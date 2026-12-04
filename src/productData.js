@@ -300,8 +300,6 @@ const COMING_SOON_NOTICE = {
   en: "The green beans have arrived. Sales will open once they are roasted.",
   es: "El café verde ya ha llegado. La venta se abrirá cuando esté tostado.",
 };
-// Added to the roast of a coffee not roasted yet: 浅煎り（予定）.
-const ROAST_PLANNED = { ja: "（予定）", en: " (planned)", es: " (previsto)" };
 
 export const PRODUCT_DATA = {
   enma: [
@@ -553,7 +551,6 @@ export const PRODUCT_DATA = {
       price: "¥3,500",
       priceNumber: 3500,
       roast: { ja: "浅煎り", en: "Light Roast", es: "Tueste claro" },
-      roastPlanned: ROAST_PLANNED, // not roasted yet: shown as 浅煎り（予定）
       saleControl: true, // COMING SOON until staff register the roasted bags and switch it on sale (server/sale-status.js)
       comingSoon: true, // the default status (= server/catalog.js saleControl.defaultStatus)
       requiresInventory: true,
@@ -583,7 +580,6 @@ export const PRODUCT_DATA = {
       price: "¥1,800",
       priceNumber: 1800,
       roast: { ja: "浅煎り", en: "Light Roast", es: "Tueste claro" },
-      roastPlanned: ROAST_PLANNED, // not roasted yet: shown as 浅煎り（予定）
       saleControl: true,
       comingSoon: true,
       requiresInventory: true,

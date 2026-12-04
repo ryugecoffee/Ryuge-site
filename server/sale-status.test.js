@@ -202,7 +202,7 @@ test("store: 禅の深煎り（ペルー） top left as 「今、飲んでほし
   for (const [id, price, process, grade] of [[GEISHA, 3500, "ウォッシュド", "SHB"], [KENYA, 1800, "ウォッシュド", "AA"]]) {
     const p = byId[id];
     assert.ok(p, `${id} listed`);
-    assert.deepEqual([p.priceNumber, p.process.ja, p.grade.ja, p.roast.ja + p.roastPlanned.ja, p.comingSoon, p.saleControl, p.weight], [price, process, grade, "浅煎り（予定）", true, true, "100g"]);
+    assert.deepEqual([p.priceNumber, p.process.ja, p.grade.ja, p.roast.ja, p.roastPlanned, p.comingSoon, p.saleControl, p.weight], [price, process, grade, "浅煎り", undefined, true, true, "100g"]);
     assert.ok(p.image && fs.existsSync(path.join(__dirname, "..", "public", p.image)), `${id} photo`);
     assert.equal(p.flavorNotes, undefined, `${id}: no tasting notes before cupping`);
     assert.doesNotMatch(JSON.stringify(p), /20\d\d年\d+月.*販売|発売日|launch date/i, "no launch date");
