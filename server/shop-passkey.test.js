@@ -13,7 +13,9 @@ const passkey = require("./shop-passkey");
 
 const OWNER = "ceo@example.com";
 const STAFF = "staff@example.com";
-const ENV = { COFFEE_SUBSCRIPTION_FULFILLMENT_ENABLED: "true", SHOP_STAFF_EMAILS: `${OWNER},${STAFF}`, SHOP_OWNER_EMAIL: OWNER };
+// A recovery window is open in these tests (registration needs a mailed-link session); without it see the 2026-12-04 tests.
+const RECOVERY_UNTIL = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+const ENV = { COFFEE_SUBSCRIPTION_FULFILLMENT_ENABLED: "true", SHOP_STAFF_EMAILS: `${OWNER},${STAFF}`, SHOP_OWNER_EMAIL: OWNER, SHOP_EMAIL_RECOVERY_UNTIL: RECOVERY_UNTIL };
 const ORIGIN = "https://coffee.ryuge.biz";
 const sha = (v) => crypto.createHash("sha256").update(String(v)).digest("hex");
 const b64u = (b) => Buffer.from(b).toString("base64url");
@@ -119,8 +121,8 @@ test("config: the owner must be a listed staff member; relying party coffee.ryug
 
 test("registration: owner only, from a mailed-link session under 15 minutes old", async () => {
   const db = fakeDb();
-  const staff = await emailSession(db, STAFF, T0);
-  await assert.rejects(passkey.registrationOptions(await ctx(db, staff, T0)), /OWNER_ONLY/);
+  // 2026-12-04: a mailed link (recovery) is the CEO's only; another listed address gets no session at all.
+  await assert.rejects(emailSession(db, STAFF, T0), /LOGIN_LINK_INVALID/);
   const owner = await emailSession(db, OWNER, T0);
   await assert.rejects(passkey.registrationOptions(await ctx(db, owner, T0 + 16 * 60000)), /REAUTH_REQUIRED/);
   const dev = authenticator();
@@ -173,7 +175,7 @@ test("the owner's address removed or changed: passkey sign-in and its sessions e
   await assert.rejects(passkey.loginOptions({ db, config: auth.ownerConfigFrom({ ...ENV, SHOP_OWNER_EMAIL: "" }), now: T0 }), /PASSKEY_DISABLED/);
 });
 
-test("settings: list, delete a passkey (its sessions end), sign out every other device; staff cannot", async () => {
+test("settings: list, delete a passkey (its sessions end), sign out every other device; no one else has a session", async () => {
   const db = fakeDb();
   const dev = authenticator();
   const emailHeader = await registerOwner(db, dev);
@@ -184,9 +186,7 @@ test("settings: list, delete a passkey (its sessions end), sign out every other 
   assert.equal(view.passkeys[0].name, "MacBook");
   assert.equal(view.sessions.filter((x) => x.current).length, 1);
   assert.equal(JSON.stringify(view).includes(OWNER), false, "no address in the answer");
-  const staff = await emailSession(db, STAFF, T0);
-  await assert.rejects(passkey.revokeSessions({ ...(await ctx(db, staff, T0)), scope: "others" }), /OWNER_ONLY/);
-  await assert.rejects(passkey.deletePasskey({ ...(await ctx(db, staff, T0)), id: view.passkeys[0].id }), /OWNER_ONLY/);
+  await assert.rejects(emailSession(db, STAFF, T0), /LOGIN_LINK_INVALID/, "no staff session to change anything with");
   // Others: b and the mailed-link session end, a stays.
   const r = await passkey.revokeSessions({ ...(await ctx(db, `Bearer ${a.sessionToken}`, T0 + 3)), scope: "others" });
   assert.equal(r.sessionsEnded, 2);
@@ -207,8 +207,8 @@ test("every sign-in link opens coffee.ryuge.biz/admin, whatever SITE_URL the cus
   for (const email of [OWNER, STAFF]) {
     await auth.requestLogin({ db: fakeDb(), config: auth.ownerConfigFrom(env), sendMail: async (m) => sent.push(m), email, linkPath: "/admin", now: T0 });
   }
+  assert.equal(sent.length, 1, "the CEO's address only (recovery)");
   assert.match(sent[0].text, /https:\/\/coffee\.ryuge\.biz\/admin#login=/);
-  assert.match(sent[1].text, /https:\/\/coffee\.ryuge\.biz\/admin#login=/);
   assert.ok(sent.every((m) => !/https:\/\/ryuge\.biz/.test(m.text)), "never the old address");
 });
 

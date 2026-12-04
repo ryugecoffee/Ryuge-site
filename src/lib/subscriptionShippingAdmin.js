@@ -48,6 +48,7 @@ export async function request(method, path, body) {
 }
 
 export const shippingApi = {
+  methods: () => request("GET", "/auth/methods"),
   login: (email) => request("POST", "/auth/login", { email }),
   startSession: (token) => request("POST", "/auth/session", { token }),
   signOut: () => request("DELETE", "/auth/session"),
@@ -112,6 +113,7 @@ export const BLOCKER_TEXT = {
 export const ERROR_TEXT = {
   UNAVAILABLE: "発送管理は現在オフです。",
   EMAIL_REQUIRED: "メールアドレスを正しく入力してください。",
+  EMAIL_LOGIN_DISABLED: "メールでのログインは停止中です。パスキーでログインしてください（パスキーをなくした場合は復旧手順へ）。",
   SIGN_IN_REQUIRED: "ログインしてください。", SESSION_EXPIRED: "ログインの有効期限が過ぎたか、ログアウトされました。もう一度ログインしてください。",
   LOGIN_LINK_INVALID: "ログインリンクが正しくありません。もう一度メールを送信してください。",
   LOGIN_LINK_USED: "このログインリンクはすでに使われています。もう一度メールを送信してください。",

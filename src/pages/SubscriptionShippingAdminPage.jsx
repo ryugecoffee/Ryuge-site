@@ -23,7 +23,23 @@ function useRequestIds() {
   };
 }
 
+// ログイン (2026-12-04): the CEO's passkey only. The mail form appears only during a recovery opened in Render
+// (SHOP_EMAIL_RECOVERY_UNTIL, docs/admin-login-recovery.md); the server refuses mail sign-ins otherwise.
 function SignIn({ message, onSignedIn }) {
+  const [recovery, setRecovery] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    shippingApi.methods().then((r) => { if (alive) setRecovery(r.status === 200 && r.body.emailRecovery === true); });
+    return () => { alive = false; };
+  }, []);
+  return (<>
+    {message && <p className="subm-alert" role="alert">{message}</p>}
+    <PasskeySignIn onSignedIn={onSignedIn} />
+    {recovery && <RecoverySignIn />}
+  </>);
+}
+
+function RecoverySignIn() {
   const [email, setEmail] = useState("");
   const [state, setState] = useState({ busy: false, sent: false, message: "" });
   async function submit(event) {
@@ -32,13 +48,12 @@ function SignIn({ message, onSignedIn }) {
     const r = await shippingApi.login(email);
     setState(r.status === 200 ? { busy: false, sent: true, message: "" } : { busy: false, sent: false, message: errorText(r.body.error) });
   }
-  return (<>
-    <PasskeySignIn onSignedIn={onSignedIn} />
-    <form className="subm-card" onSubmit={submit}>
-      <h2>メールのリンクでログイン</h2>
-      <p className="subm-text">登録された店舗スタッフのメールアドレスを入力してください。ログイン用のリンクをお送りします（15分間有効・1回限り）。ログイン後は2時間有効で、このタブを閉じると消えます。パスキーの登録や、端末をなくしたときもこちらから。</p>
-      {(state.message || message) && <p className="subm-alert" role="alert">{state.message || message}</p>}
-      {state.sent ? <p className="subm-ok" role="status">登録されたアドレスの場合、ログイン用のリンクをお送りしました。メールをご確認ください。</p> : (
+  return (
+    <form className="subm-card" onSubmit={submit} aria-label="復旧用のメールログイン">
+      <h2>復旧用のメールログイン</h2>
+      <p className="subm-text">パスキーをなくしたときの復旧中だけ表示されます。CEO のアドレスにログインリンクを送ります（15分間有効・1回限り）。ログイン後15分以内に「設定」でパスキーを登録してください。</p>
+      {state.message && <p className="subm-alert" role="alert">{state.message}</p>}
+      {state.sent ? <p className="subm-ok" role="status">CEO のアドレスの場合、ログイン用のリンクをお送りしました。</p> : (
         <>
           <label className="subm-field"><span className="subm-label">メールアドレス</span>
             <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -47,7 +62,7 @@ function SignIn({ message, onSignedIn }) {
         </>
       )}
     </form>
-  </>);
+  );
 }
 
 function StockCard({ stock }) {

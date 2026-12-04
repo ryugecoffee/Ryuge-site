@@ -359,7 +359,10 @@ async function serve(router) {
   const base = `http://127.0.0.1:${server.address().port}${f.PATH}`;
   return { base, close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }) };
 }
-const STAFF_ENV = { COFFEE_SUBSCRIPTION_FULFILLMENT_ENABLED: "true", SHOP_STAFF_EMAILS: "Shop@Example.test, second@example.test", SITE_URL: "https://shop.example" };
+// 2026-12-04: the mailed link is the CEO's recovery only (SHOP_OWNER_EMAIL, a window open in SHOP_EMAIL_RECOVERY_UNTIL).
+const RECOVERY_UNTIL = new Date(Date.UTC(2026, 10, 11, 4)).toISOString(); // 2026-11-11 13:00 JST, an hour after jstAt(2026, 11, 11)
+const STAFF_ENV = { COFFEE_SUBSCRIPTION_FULFILLMENT_ENABLED: "true", SHOP_STAFF_EMAILS: "Shop@Example.test, second@example.test", SITE_URL: "https://shop.example",
+  SHOP_OWNER_EMAIL: "shop@example.test", SHOP_EMAIL_RECOVERY_UNTIL: RECOVERY_UNTIL };
 
 test("HTTP: off unless enabled with listed staff; the old shared token gives nothing", async () => {
   for (const env of [{}, { COFFEE_SUBSCRIPTION_FULFILLMENT_ENABLED: "true" }, { SHOP_STAFF_EMAILS: "shop@example.test" },
@@ -367,6 +370,47 @@ test("HTTP: off unless enabled with listed staff; the old shared token gives not
     const app = await serve(f.createRouter({ getDb: () => fakeFirestore(), env }));
     assert.equal((await fetch(`${app.base}/work`, { headers: { "x-fulfillment-admin-token": "t".repeat(40) } })).status, 404, JSON.stringify(env));
     assert.equal((await fetch(`${app.base}/auth/login`, { method: "POST" })).status, 404);
+    await app.close();
+  }
+});
+
+test("2026-12-04: passkey only — the mailed link and its sessions work only inside a recovery window opened in Render", async () => {
+  const db = fakeFirestore();
+  const mails = [];
+  let now = jstAt(2026, 11, 11);
+  const env = { ...STAFF_ENV, SHOP_EMAIL_RECOVERY_UNTIL: "" };
+  const app = await serve(f.createRouter({ getDb: () => db, env, clock: () => now, sendMail: async (m) => { mails.push(m); }, log: { error: () => {} } }));
+  const post = (path, body, token) => fetch(`${app.base}${path}`, { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+  const methods = async () => (await fetch(`${app.base}/auth/methods`)).json();
+  try {
+    // Closed (unset, past, more than 72 hours ahead, unreadable): no mail, no session from an old link; the passkey is offered.
+    for (const until of ["", "2026-11-11T02:59:00Z", "2026-11-14T04:00:00Z", "tomorrow", "2026-11-11"]) {
+      env.SHOP_EMAIL_RECOVERY_UNTIL = until;
+      assert.deepEqual(await methods(), { passkey: true, emailRecovery: false }, until);
+      const r = await post("/auth/login", { email: "shop@example.test" });
+      assert.deepEqual([r.status, (await r.json()).error], [404, "EMAIL_LOGIN_DISABLED"], until);
+      assert.equal((await post("/auth/session", { token: "a".repeat(43) })).status, 404, until);
+    }
+    assert.equal(mails.length, 0);
+    assert.equal((await post("/auth/passkey/login/options", {})).status, 200, "the passkey sign-in stays open");
+    // Open (within 72 hours): the CEO's link only; its session ends when the window closes.
+    env.SHOP_EMAIL_RECOVERY_UNTIL = "2026-11-11T13:00:00+09:00";
+    assert.deepEqual(await methods(), { passkey: true, emailRecovery: true });
+    await post("/auth/login", { email: "shop@example.test" });
+    assert.equal(mails.length, 1);
+    const session = await (await post("/auth/session", { token: /#login=([A-Za-z0-9_-]+)/.exec(mails[0].text)[1] })).json();
+    const work = () => fetch(`${app.base}/work`, { headers: { authorization: `Bearer ${session.sessionToken}` } });
+    assert.equal((await work()).status, 200);
+    env.SHOP_EMAIL_RECOVERY_UNTIL = "";
+    assert.equal((await work()).status, 401, "closing the recovery ends the mailed-link session at once");
+    env.SHOP_EMAIL_RECOVERY_UNTIL = "2026-11-11T13:00:00+09:00";
+    now = jstAt(2026, 11, 11, 13, 1);
+    assert.equal((await work()).status, 401, "…and so does the window's end");
+    // Without a CEO address (not listed), nothing opens.
+    env.SHOP_EMAIL_RECOVERY_UNTIL = "2026-11-11T14:00:00+09:00";
+    env.SHOP_OWNER_EMAIL = "nobody@example.test";
+    assert.deepEqual(await methods(), { passkey: false, emailRecovery: false });
+  } finally {
     await app.close();
   }
 });
@@ -396,8 +440,9 @@ test("HTTP: staff sign in by a mailed link; every request (the address above all
     }
     assert.equal((await get("/work", "x".repeat(43))).status, 401);
     assert.equal((await post("/prepare", { shipmentId: "sub_http001_first", skus: ["enma-jimma", "enma-karamo"], requestId: "req-http-000000" })).status, 401);
-    // An address that is not listed gets the same answer and no mail.
+    // An address that is not listed, or listed but not the CEO's, gets the same answer and no mail.
     assert.deepEqual(await (await post("/auth/login", { email: "someone@example.test" })).json(), { ok: true });
+    assert.deepEqual(await (await post("/auth/login", { email: "second@example.test" })).json(), { ok: true });
     assert.equal(mails.length, 0);
     assert.deepEqual(await (await post("/auth/login", { email: " shop@example.TEST " })).json(), { ok: true });
     assert.equal(mails.length, 1);
@@ -443,9 +488,9 @@ test("HTTP: staff sign in by a mailed link; every request (the address above all
     assert.equal((await get("/work", token)).status, 200);
     await fetch(`${app.base}/auth/session`, { method: "DELETE", headers: { authorization: `Bearer ${token}` } });
     assert.equal((await get("/work", token)).status, 401, "signed out on the server");
-    // Mails per address are limited.
-    for (let i = 0; i < 4; i++) await post("/auth/login", { email: "second@example.test" });
-    assert.equal(mails.filter((m) => m.to === "second@example.test").length, 3);
+    // Mails per address are limited (3 in 15 minutes, the first one above included).
+    for (let i = 0; i < 4; i++) await post("/auth/login", { email: "shop@example.test" });
+    assert.equal(mails.filter((m) => m.to === "shop@example.test").length, 3);
   } finally {
     await app.close();
   }
