@@ -21,7 +21,8 @@ const ADJUSTMENTS = "inventoryAdjustments"; // the same audit trail as server/in
 const SKU_RE = /^[a-z0-9-]{1,90}$/;
 const REQUEST_RE = /^[a-zA-Z0-9_-]{12,100}$/;
 // shop-staff: the admin page; factory-chatgpt: the CEO through Factory (server/bean-ops.js beans.record, 2026-12-04).
-const ACTOR_RE = /^(shop-staff:[a-f0-9]{6,64}|factory-chatgpt:[0-9a-f-]{36})$/;
+// mcp-chatgpt: the CEO through ChatGPT (server/mcp-tools.js, 2026-12-04; the grant the CEO approved with a passkey).
+const ACTOR_RE = /^(shop-staff:[a-f0-9]{6,64}|factory-chatgpt:[0-9a-f-]{36}|mcp-chatgpt:[a-f0-9]{8,32})$/;
 const MAX_STOCK_IN = 200;
 
 class SaleStatusError extends Error {
@@ -83,10 +84,13 @@ async function sellingCatalog(db, catalog = CATALOG) {
 }
 
 // The catalogue to price a browser cart with: the selling catalogue when the cart holds a product under sale control
-// (one read per such product), otherwise the fixed one (no read).
+// (one read per such product), otherwise the fixed one; then the CEO's prices and 非公開 (server/product-settings.js, cached;
+// unreadable: refused, never sold on a guess).
 async function cartCatalog(db, items, catalog = CATALOG) {
   const ids = Array.isArray(items) ? items.map((item) => String(item?.id || "")) : [];
-  return ids.some((id) => isControlled(id, catalog)) ? sellingCatalog(db, catalog) : catalog;
+  const base = ids.some((id) => isControlled(id, catalog)) ? await sellingCatalog(db, catalog) : catalog;
+  const settings = require("./product-settings");
+  return settings.applySettings(base, await settings.current(db));
 }
 
 const stockRef = (db, sku) => db.collection("inventory").doc(sku);

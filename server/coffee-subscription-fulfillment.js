@@ -469,6 +469,10 @@ function createRouter({ getDb, getStripe = () => null, notify = async () => {}, 
   require("./sale-status").addRoutes(router, { getDb, clock, log });
   // 豆の在庫台帳（生豆・焙煎・店舗用・オンライン用）, behind the same sign-in; changes by the owner only (server/bean-ops.js).
   require("./bean-ops").addRoutes(router, { getDb, clock, log, env });
+  // 商品の非公開・再公開・価格 (server/product-settings.js), the CEO only.
+  require("./product-settings").addRoutes(router, { getDb, clock, log });
+  // ChatGPT との接続 (server/mcp-oauth.js): the CEO approves a connection with a fresh passkey sign-in, lists and ends them.
+  require("./mcp-oauth").addAdminRoutes(router, { getDb, clock, log, env });
   return router;
 }
 

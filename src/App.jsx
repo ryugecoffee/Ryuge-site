@@ -16,6 +16,7 @@ import AccessSection from "./pages/AccessSection";
 import SubscriptionApplyPage from "./pages/SubscriptionApplyPage";
 import SubscriptionManagePage from "./pages/SubscriptionManagePage";
 import SubscriptionShippingAdminPage from "./pages/SubscriptionShippingAdminPage";
+import AdminConnectPage from "./pages/AdminConnectPage";
 import { pageview } from "./lib/analytics";
 import { updatePageMeta, injectProductJsonLd } from "./lib/seo";
 
@@ -135,6 +136,8 @@ export default function App() {
           {/* 管理画面（店舗スタッフのログインで保護、検索対象外）: its own full-width page without the shop's header and
               banners (2026-12-04). /admin is the address; the earlier ones keep working (sign-in links, bookmarks). */}
           <Route path="/admin" element={<SubscriptionShippingAdminPage />} />
+          {/* ChatGPT との接続の許可 (server/mcp-oauth.js, 2026-12-04). */}
+          <Route path="/admin/connect" element={<AdminConnectPage />} />
           <Route path="/admin/shipping" element={<SubscriptionShippingAdminPage />} />
           <Route path="/admin/subscription-shipping" element={<SubscriptionShippingAdminPage />} />
 

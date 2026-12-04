@@ -37,7 +37,12 @@ function fakeFirestore(initial = {}) {
     store,
     set failReads(v) { failReads = v; },
     collection(name) {
-      return { doc(id) { return { key: `${name}/${id}`, get: async () => { if (failReads) throw new Error("UNAVAILABLE"); return snapshot(`${name}/${id}`); } }; } };
+      return { doc(id) { return { key: `${name}/${id}`, get: async () => { if (failReads) throw new Error("UNAVAILABLE"); return snapshot(`${name}/${id}`); } }; },
+        // The whole collection (productSettings, server/product-settings.js, read with every cart).
+        async get() {
+          if (failReads) throw new Error("UNAVAILABLE");
+          return { docs: [...store.keys()].filter((k) => k.startsWith(`${name}/`)).map((k) => ({ id: k.slice(name.length + 1), data: () => store.get(k) })) };
+        } };
     },
     async runTransaction(callback) {
       const writes = [];
@@ -94,7 +99,7 @@ test("status: defaults, staff changes (once per request), on sale only with a fr
   // The real pricing path (server/index.js quoteRequest with cartCatalog): COMING SOON refused, others not even read.
   const comingSoonCatalog = await sale.cartCatalog(db, [{ id: GEISHA, quantity: 1 }]);
   assert.throws(() => quoteOrder([{ id: GEISHA, quantity: 1 }], { prefecture: "東京都" }, undefined, comingSoonCatalog), /PRODUCT_NOT_AVAILABLE/);
-  assert.equal(await sale.cartCatalog(db, [{ id: "enma-jimma", quantity: 1 }]), CATALOG, "no controlled product: the fixed catalogue, no read");
+  assert.equal(await sale.cartCatalog(db, [{ id: "enma-jimma", quantity: 1 }]), CATALOG, "no controlled product and no price or 非公開 set: the fixed catalogue");
   // Launch Geisha: refused without roasted bags; register 10 bags, then on sale.
   await assert.rejects(sale.setStatus(db, { sku: GEISHA, status: "on_sale", requestId: "req-geisha-on-1", actor: ACTOR }), /ON_SALE_NEEDS_STOCK/);
   assert.equal(db.store.has(`${sale.COLLECTION}/${GEISHA}`), false, "nothing written");
@@ -217,7 +222,7 @@ test("store: 禅の深煎り（ペルー） top left as 「今、飲んでほし
   assert.ok(admin.includes('{tab === "products" && <ProductBoard '));
   assert.match(admin, /const tab = OLD_TABS\[asked\] \|\| asked;/);
   const board = fs.readFileSync(path.join(__dirname, "..", "src", "components", "admin", "ProductBoard.jsx"), "utf8");
-  assert.ok(board.includes("shippingApi.productStatus({ sku: p.sku, status, requestId })"));
+  assert.ok(board.includes("shippingApi.productStatus({ sku: p.sku, status: st, requestId })"));
   const fulfillment = fs.readFileSync(path.join(__dirname, "coffee-subscription-fulfillment.js"), "utf8");
   assert.ok(fulfillment.indexOf('require("./sale-status").addRoutes(router') > fulfillment.indexOf("router.use(auth.guard);"));
 });

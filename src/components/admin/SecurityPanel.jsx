@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import McpConnections from "./McpConnections";
 import { errorText, staffSession } from "../../lib/subscriptionShippingAdmin";
 import { BEAN_ERROR_TEXT, PASSKEY_HOST, authApi, createPasskey, deviceLabel, onPasskeyHost, passkeySupported, getPasskeyAssertion, when } from "../../lib/shopAdmin";
 
@@ -100,6 +101,7 @@ export default function SecurityPanel({ onSignedOut }) {
       ))}</ul>
       {data.owner && <button className="subm-secondary danger" type="button" disabled={state.busy} onClick={revoke}>ほかの端末をすべてログアウト</button>}
     </section>
+    {data.owner && <McpConnections onSignedOut={onSignedOut} />}
     {state.message && <p className="subm-alert" role="alert">{state.message}</p>}
     {state.ok && <p className="subm-ok" role="status">{state.ok}</p>}
   </>);

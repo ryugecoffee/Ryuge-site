@@ -23,6 +23,18 @@ export const beanApi = {
 export const productApi = {
   list: () => request("GET", "/admin/products"),
   adjust: (body) => request("POST", "/admin/products/adjust", body),
+  // 非公開・再公開・価格 (server/product-settings.js, 2026-12-04).
+  settings: (body) => request("POST", "/admin/products/settings", body),
+};
+
+// ChatGPT との接続 (server/mcp-oauth.js): approval of a connection, the connections and their record.
+export const mcpApi = {
+  check: (requestParams) => request("POST", "/mcp/authorize/check", { request: requestParams }),
+  approve: (requestParams, access) => request("POST", "/mcp/authorize/approve", { request: requestParams, access }),
+  deny: (requestParams) => request("POST", "/mcp/authorize/deny", { request: requestParams }),
+  grants: () => request("GET", "/mcp/grants"),
+  revoke: (id) => request("POST", "/mcp/grants/revoke", { id }),
+  audit: () => request("GET", "/mcp/audit?limit=40"),
 };
 
 export const authApi = {
@@ -108,6 +120,10 @@ export const BEAN_ERROR_TEXT = {
   NOT_COUNTED: "在庫を数えていない商品です。", ADJUST_ELSEWHERE: "この商品の在庫は、ロット・移管・おすすめ枠の手順で変更します。", INVALID_REASON: "理由を選んでください。",
   ROAST_TO_ORDER_OPEN: "受注後焙煎の袋が残っています。「受注後焙煎」から変更してください。", BELOW_HELD: "決済中・定期便で確保中の袋より少なくはできません。",
   ON_SALE_NEEDS_STOCK: "販売中にするには、先に販売できる袋（焙煎・袋詰め、または受注後焙煎の枠）を登録してください。", NOT_SALE_CONTROLLED: "この商品の販売状態は、ここでは変えられません。", COUNT_DATE_TODAY_ONLY: "棚卸しは今日の重量で登録してください。", INVALID_BATCH: "回数は1〜20で指定してください。",
+  // 非公開・再公開・価格 (2026-12-04).
+  UNKNOWN_PRODUCT: "商品が見つかりません。", FEATURED_SLOT_FIXED: "おすすめ枠の商品は、ここでは変えられません。", PRICE_FIXED: "おすすめ枠・プロモーションの商品は価格を変えられません。",
+  INVALID_PRICE: "価格は整数（円）で入力してください。", PRICE_OUT_OF_RANGE: "元の価格から離れすぎています（半分〜3倍まで）。", SPECIAL_PRICE_RESERVED: "100g ¥1,000 はおすすめ枠だけの特別価格です。",
+  NOTHING_TO_CHANGE: "変更する内容がありません。", PRODUCT_SETTINGS_UNAVAILABLE: "商品の設定を読めませんでした。少し待ってからお試しください。",
   // Passkeys.
   REAUTH_REQUIRED: "パスキーの登録は、メールのログインリンクでログインしてから15分以内に行ってください（本人確認のため）。",
   PASSKEY_NOT_VERIFIED: "パスキーを確認できませんでした。もう一度お試しください。", PASSKEY_UNKNOWN: "このパスキーは登録されていません。メールのログインリンクでログインしてください。",

@@ -4,8 +4,8 @@ import { SALE_STATUS_TEXT, errorText, jstToday, newRequestId, shippingApi } from
 import { OP_TEXT, USAGE_TEXT, beanApi, g, productApi, when } from "../../lib/shopAdmin";
 
 // 管理画面の商品一覧 (2026-12-04): every product as a small card (name, price, state, bags you can sell); a tap opens its
-// details and the work on it (販売状態・受注後焙煎・焙煎・袋詰め・生豆・店舗使用・移動・在庫調整) in a side panel, so nothing
-// else on the page moves. Every rule and every number is the payment server's (server/admin-products.js, bean-ops.js).
+// details and the work on it (販売・公開（販売状態・非公開・価格）・焙煎・袋詰め・生豆・店舗使用、その他：受注後焙煎・移動・在庫調整)
+// in a side panel, so nothing else on the page moves. Every rule and every number is the payment server's (server/admin-products.js, bean-ops.js).
 
 const short = (name) => String(name || "").replace(/^(閻魔|木函)[\s\u3000]+/, "");
 const STATE = {
@@ -95,7 +95,7 @@ export default function ProductBoard({ owner, onSignedOut, onOpen }) {
       </ul>
       {hidden.length > 0 && (
         <details className="pb-hidden" open={showHidden} onToggle={(e) => setShowHidden(e.currentTarget.open)}>
-          <summary>非表示の商品（{hidden.length}）</summary>
+          <summary>非公開・非表示の商品（{hidden.length}）</summary>
           <ul className="pb-grid">{hidden.map((p) => <Card key={p.sku} p={p} data={data} active={p.sku === selected} onOpen={() => choose(p.sku)} />)}</ul>
         </details>
       )}
@@ -112,7 +112,7 @@ function Card({ p, data, active, onOpen }) {
     <li>
       <button type="button" className={`pb-card${active ? " active" : ""}`} onClick={onOpen} aria-pressed={active} data-sku={p.sku}>
         <span className="pb-name">{short(p.name)}{p.featuredOf ? <em className="pb-tag">おすすめ枠</em> : null}</span>
-        <span className="pb-line"><span className="pb-price">{yen(p.price)}</span><span className={`pb-state ${tone}`}>{text}</span></span>
+        <span className="pb-line"><span className="pb-price">{yen(p.price)}{p.priceSet ? <em className="pb-tag">価格変更</em> : null}</span><span className={`pb-state ${p.hiddenByShop ? "off" : tone}`}>{p.hiddenByShop ? "非公開" : text}</span></span>
         <span className="pb-stock">
           {s ? <><strong>{p.lot ? Math.min(s.sellable, p.lot.sellable) : s.sellable}</strong><small>袋 販売可</small></> : <small>在庫を数えない商品</small>}
           {s?.unroasted > 0 && <em className="pb-tag rto">受注後焙煎 {s.unroasted}</em>}
@@ -123,28 +123,34 @@ function Card({ p, data, active, onOpen }) {
   );
 }
 
+// The work on a product: the daily ones first; the rarer ones behind 「その他の操作」 (2026-12-04, the CEO: only what is needed).
 const TOOLS = [
-  ["status", "販売状態", (p) => p.controlled],
-  ["rto", "受注後焙煎", (p) => p.packable],
-  ["roast", "焙煎", (p) => p.beanId],
-  ["pack", "袋詰め", (p) => p.packable],
-  ["green", "生豆", (p) => p.beanId],
-  ["usage", "店舗使用", (p) => p.beanId],
-  ["move", "移動", (p) => p.beanId],
-  ["adjust", "在庫調整", (p) => p.managed && !p.lot && !p.featuredOf && !p.stockFrom],
+  ["sale", "販売・公開", (p) => Boolean(p.settings) || p.controlled, true],
+  ["roast", "焙煎", (p) => p.beanId, true],
+  ["pack", "袋詰め", (p) => p.packable, true],
+  ["green", "生豆", (p) => p.beanId, true],
+  ["usage", "店舗使用", (p) => p.beanId, true],
+  ["rto", "受注後焙煎", (p) => p.packable, false],
+  ["move", "移動", (p) => p.beanId, false],
+  ["adjust", "在庫調整", (p) => p.managed && !p.lot && !p.featuredOf && !p.stockFrom, false],
 ];
+const WHO = { "factory-chatgpt": "ChatGPT", "mcp-chatgpt": "ChatGPT" };
 
 function Detail({ p, data, owner, onClose, onChanged, onSignedOut }) {
   const bean = p.beanId ? data.beans.find((b) => b.beanId === p.beanId) : null;
   const tools = TOOLS.filter(([, , show]) => show(p));
-  const firstTool = p.controlled && p.saleStatus !== "on_sale" && p.packable ? "rto" : tools[0]?.[0] || "";
+  const firstTool = p.controlled && p.saleStatus !== "on_sale" && p.packable && !p.stock?.sellable ? "rto" : tools[0]?.[0] || "";
   const [tool, setTool] = useState(firstTool);
+  const [more, setMore] = useState(() => tools.some(([k, , , daily]) => k === firstTool && !daily));
+  const shown = tools.filter(([k, , , daily]) => daily || more || k === tool);
+  const hasMore = tools.some(([, , , daily]) => !daily);
   const [history, setHistory] = useState(() => (p.beanId ? null : []));
   const loadHistory = useCallback(() => {
     if (p.beanId) beanApi.ledger(p.beanId).then((r) => setHistory(r.status === 200 ? r.body.entries.slice(0, 12) : []));
   }, [p.beanId]);
-  useEffect(() => { loadHistory(); }, [loadHistory]);
-  const changed = () => { onChanged(); loadHistory(); };
+  const [historyOpen, setHistoryOpen] = useState(false);
+  useEffect(() => { if (historyOpen) loadHistory(); }, [historyOpen, loadHistory]);
+  const changed = () => { onChanged(); if (historyOpen) loadHistory(); };
   const s = p.stock;
   const [text, tone] = STATE[p.storefront] || [p.storefront, "warn"];
   // Bag changes made through the bean ledger are already in its history; others (調整・返金・移管) come from the stock view.
@@ -155,37 +161,33 @@ function Detail({ p, data, owner, onClose, onChanged, onSignedOut }) {
         <header className="pb-panel-head">
           <div>
             <h2>{short(p.name)}</h2>
-            <p>{yen(p.price)}・<span className={`pb-state ${tone}`}>{text}</span>{p.contentG ? `・${p.contentG}g` : ""}</p>
+            <p>{yen(p.price)}{p.priceSet ? <small className="pb-was">（元 {yen(p.basePrice)}）</small> : null}・<span className={`pb-state ${tone}`}>{p.hiddenByShop ? "非公開" : text}</span>{p.contentG ? `・${p.contentG}g` : ""}</p>
           </div>
           <button type="button" className="pb-close" onClick={onClose} aria-label="閉じる">×</button>
         </header>
         {s ? (
           <dl className="pb-facts">
             <div><dt>販売できる</dt><dd><strong>{p.lot ? Math.min(s.sellable, p.lot.sellable) : s.sellable}</strong>袋</dd></div>
-            <div><dt>棚（袋）</dt><dd>{s.ready}</dd></div>
-            <div><dt>決済中で確保</dt><dd>{s.heldBy?.checkout || 0}</dd></div>
-            <div><dt>定期便で確保</dt><dd>{s.heldBy?.subscription || 0}</dd></div>
+            <div><dt>確保中</dt><dd>{s.held}<small>{s.held ? `（決済 ${s.heldBy?.checkout || 0}・定期便 ${s.heldBy?.subscription || 0}）` : ""}</small></dd></div>
             <div><dt>販売済み</dt><dd>{s.sold}</dd></div>
-            <div><dt>うち未焙煎</dt><dd>{s.unroasted}</dd></div>
+            {s.unroasted > 0 && <div><dt>うち未焙煎</dt><dd>{s.unroasted}</dd></div>}
           </dl>
         ) : <p className="subm-note">在庫を数えずに販売する商品です。</p>}
-        {p.lot && <p className="subm-note">ロット「{p.lot.id}」の在庫（{p.lot.sellable}袋）を {p.lot.skus.length} 商品で共有しています。数は二重に数えていません。</p>}
-        {p.featuredOf && <p className="subm-note">おすすめ枠の商品です（通常の商品とは別の在庫。移管は承認済みの手順だけ）。</p>}
         {bean && (
-          <dl className="pb-facts beans" aria-label="豆の在庫（g）">
-            <div><dt>生豆</dt><dd>{bean.greenG === null ? "未棚卸し" : g(bean.greenG)}</dd></div>
-            {bean.greenReservedG > 0 && <div><dt>うち受注分に確保</dt><dd>{g(bean.greenReservedG)}</dd></div>}
-            <div><dt>店舗用（焙煎済）</dt><dd>{g(bean.storeG)}</dd></div>
-            <div><dt>オンライン用（袋詰め前）</dt><dd>{g(bean.onlineG)}</dd></div>
-            {bean.shared && <div className="wide"><dt>銘柄</dt><dd>{bean.name}（{bean.products.length}商品で共通の数）</dd></div>}
-          </dl>
+          <p className="pb-beans" aria-label="豆の在庫">
+            生豆 <strong>{bean.greenG === null ? "未棚卸し" : g(bean.greenG)}</strong>{bean.greenReservedG > 0 ? `（受注分 ${g(bean.greenReservedG)}）` : ""}・店舗用 <strong>{g(bean.storeG)}</strong>・オンライン用 <strong>{g(bean.onlineG)}</strong>
+            {bean.shared ? `（${bean.products.length}商品で共通）` : ""}
+          </p>
         )}
+        {p.lot && <p className="subm-note">ロット「{p.lot.id}」の在庫（{p.lot.sellable}袋）を {p.lot.skus.length} 商品で共有しています。</p>}
+        {p.featuredOf && <p className="subm-note">おすすめ枠の商品です（価格・公開は固定。移管は承認済みの手順だけ）。</p>}
         {owner && tools.length > 0 && (<>
           <div className="pb-tools" role="tablist" aria-label="操作">
-            {tools.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tool === k} className={tool === k ? "active" : ""} onClick={() => setTool(k)}>{label}</button>)}
+            {shown.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tool === k} className={tool === k ? "active" : ""} onClick={() => setTool(k)}>{label}</button>)}
+            {hasMore && !more && <button type="button" className="pb-more" onClick={() => setMore(true)}>その他の操作</button>}
           </div>
           <div className="pb-tool">
-            {tool === "status" && <SaleStatusTool p={p} onDone={changed} onSignedOut={onSignedOut} />}
+            {tool === "sale" && <SaleTool p={p} onDone={changed} onSignedOut={onSignedOut} />}
             {tool === "rto" && <RoastToOrderTool p={p} bean={bean} data={data} onDone={changed} onSignedOut={onSignedOut} />}
             {tool === "roast" && <RoastTool p={p} bean={bean} onDone={changed} onSignedOut={onSignedOut} />}
             {tool === "pack" && <PackTool p={p} bean={bean} onDone={changed} onSignedOut={onSignedOut} />}
@@ -196,15 +198,15 @@ function Detail({ p, data, owner, onClose, onChanged, onSignedOut }) {
           </div>
         </>)}
         {!owner && <p className="subm-note">閲覧のみです（変更は CEO のアカウントで行います）。</p>}
-        <section className="pb-history" aria-label="履歴">
-          <h3>履歴</h3>
+        <details className="pb-history" onToggle={(e) => setHistoryOpen(e.currentTarget.open)}>
+          <summary>履歴</summary>
           {history === null ? <p className="subm-note">読み込み中…</p> : (history.length || bags.length) ? (
             <ul>
-              {(history || []).map((e) => <li key={e.id}><span>{when(e.createdAt)}</span><span>{OP_TEXT[e.kind] || OP_TEXT[e.op] || e.op}{e.bags ? ` ${e.bags}袋` : ""}{historyGrams(e)}</span><span className="pb-who">{e.channel === "factory-chatgpt" ? "ChatGPT" : "管理画面"}</span></li>)}
+              {history.map((e) => <li key={e.id}><span>{when(e.createdAt)}</span><span>{OP_TEXT[e.kind] || OP_TEXT[e.op] || e.op}{e.bags ? ` ${e.bags}袋` : ""}{historyGrams(e)}</span><span className="pb-who">{WHO[e.channel] || "管理画面"}</span></li>)}
               {bags.map((a, i) => <li key={`a${i}`}><span>{when(a.at)}</span><span>袋 {a.action === "stock_in" ? "+" : a.action === "stock_out" || a.action === "retail_sale" ? "−" : ""}{a.quantity}（{ADJ_TEXT[a.action] || a.action}）</span><span className="pb-who">{a.by || ""}</span></li>)}
             </ul>
           ) : <p className="subm-note">記録はまだありません。</p>}
-        </section>
+        </details>
       </aside>
     </div>
   );
@@ -216,18 +218,52 @@ function historyGrams(e) {
   return parts.length ? `（${parts.join("・")}）` : "";
 }
 
-function SaleStatusTool({ p, onDone, onSignedOut }) {
+// 販売・公開: the sale status (products under sale control), 非公開・再公開 and the price (server/product-settings.js).
+function SaleTool({ p, onDone, onSignedOut }) {
   const { state, run } = useAction(onSignedOut, onDone);
-  const set = (status) => {
-    if (!window.confirm(`${short(p.name)} を「${SALE_STATUS_TEXT[status]}」にします。お店の表示がすぐに変わります。`)) return;
-    run((requestId) => shippingApi.productStatus({ sku: p.sku, status, requestId }), `「${SALE_STATUS_TEXT[status]}」にしました。`);
+  const set = p.settings;
+  const [price, setPrice] = useState(String(p.price ?? ""));
+  const status = (st) => {
+    if (!window.confirm(`${short(p.name)} を「${SALE_STATUS_TEXT[st]}」にします。お店の表示がすぐに変わります。`)) return;
+    run((requestId) => shippingApi.productStatus({ sku: p.sku, status: st, requestId }), `「${SALE_STATUS_TEXT[st]}」にしました。`);
+  };
+  const hide = (hidden) => {
+    if (!window.confirm(hidden ? `${short(p.name)} を非公開にします。お店の一覧から外れ、購入できなくなります（注文・売上・在庫の記録はそのまま、再公開で元に戻ります）。`
+      : `${short(p.name)} を再公開します。非公開の前の状態に戻ります。`)) return;
+    run((requestId) => productApi.settings({ sku: p.sku, hidden, requestId }), hidden ? "非公開にしました。" : "再公開しました。");
+  };
+  const n = int(price);
+  const changePrice = (reset) => {
+    const to = reset ? p.basePrice : n;
+    if (!window.confirm(`${short(p.name)} の価格を ${yen(p.price)} → ${yen(to)} にします。お店の表示と、これからの決済の金額が変わります（過去の注文は変わりません）。`)) return;
+    run((requestId) => productApi.settings({ sku: p.sku, price: reset ? null : n, requestId }), reset ? "元の価格に戻しました。" : `価格を ${yen(n)} にしました。`);
   };
   return (<>
-    <div className="pb-row">
-      {["on_sale", "sold_out", "coming_soon"].map((s) => (
-        <button key={s} type="button" className={`subm-choice${p.saleStatus === s ? " active" : ""}`} disabled={state.busy || p.saleStatus === s} onClick={() => set(s)}>{SALE_STATUS_TEXT[s]}</button>
-      ))}
-    </div>
+    {p.controlled && (<>
+      <h3 className="pb-h">販売状態</h3>
+      <div className="pb-row">
+        {["on_sale", "sold_out", "coming_soon"].map((st) => (
+          <button key={st} type="button" className={`subm-choice${p.saleStatus === st ? " active" : ""}`} disabled={state.busy || p.saleStatus === st} onClick={() => status(st)}>{SALE_STATUS_TEXT[st]}</button>
+        ))}
+      </div>
+    </>)}
+    {set && (<>
+      <h3 className="pb-h">公開</h3>
+      {set.canUnhide ? (
+        <div className="pb-row"><span className="pb-state off">非公開中</span><button type="button" className="subm-primary" disabled={state.busy} onClick={() => hide(false)}>再公開する</button></div>
+      ) : set.canHide ? (
+        <div className="pb-row"><span className="pb-state on">公開中</span><button type="button" className="subm-secondary" disabled={state.busy} onClick={() => hide(true)}>非公開にする</button></div>
+      ) : <p className="subm-note">この商品はコードで非表示にしています（おすすめ枠の通常品・終売品など）。</p>}
+      <h3 className="pb-h">価格（税込）</h3>
+      {set.priceFixed ? <p className="subm-note">この商品の価格は固定です（おすすめ枠・プロモーション）。</p> : (
+        <div className="pb-form">
+          <label className="pb-field"><span>新しい価格</span><span className="pb-input"><em>¥</em><input type="number" inputMode="numeric" min={set.priceRange.min} max={set.priceRange.max} step="10" value={price} onChange={(e) => setPrice(e.target.value)} /></span></label>
+          <button type="button" className="subm-primary" disabled={state.busy || !Number.isInteger(n) || n === p.price} onClick={() => changePrice(false)}>価格を変更</button>
+          {p.priceSet && <button type="button" className="subm-secondary" disabled={state.busy} onClick={() => changePrice(true)}>元の価格（{yen(p.basePrice)}）に戻す</button>}
+          <p className="subm-note wide">{yen(set.priceRange.min)}〜{yen(set.priceRange.max)} の範囲で変更できます。定期便の価格は変わりません。</p>
+        </div>
+      )}
+    </>)}
     <Status state={state} />
   </>);
 }

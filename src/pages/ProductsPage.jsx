@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 // Draft inventory PR preview must never call the production payment API.
 import { PAYMENT_API_BASE, classifyAvailability } from "../lib/paymentEnv";
 import { useLocation } from "react-router-dom";
@@ -9,6 +9,7 @@ import { PRODUCT_DATA, PRODUCT_SECTIONS, DETAIL_TEXT, ROAST_LEVEL, SUBSCRIPTIONS
 import CoffeeSubscriptionDetail from "../components/CoffeeSubscriptionDetail";
 import { useCart } from "../CartContext";
 import { INVENTORY_MANAGED_SKUS, stockStatusOf, needsRecheck } from "../lib/saleState";
+import { applyProductSettings, cleanProductSettings } from "../lib/productSettings";
 
 // 受注後焙煎: shown on a product whose bags are roasted after the order (the shop's shipping promise, ShippingPage.jsx).
 const ROAST_TO_ORDER_NOTICE = {
@@ -96,7 +97,9 @@ export default function ProductsPage({ lang }) {
   const sectionText = PRODUCT_SECTIONS[lang] || PRODUCT_SECTIONS.ja;
   const labels = sectionText.specLabels;
   const detailText = DETAIL_TEXT[lang] || DETAIL_TEXT.ja;
-  const products = PRODUCT_DATA;
+  // 価格・非公開 set by the CEO (server/product-settings.js), sent with the stock; until then (or if not sent) productData's own.
+  const [productSettings, setProductSettings] = useState({});
+  const products = useMemo(() => applyProductSettings(PRODUCT_DATA, productSettings), [productSettings]);
   const activeWoodbox = products.woodbox.filter((item) => !item.archived && !item.hidden);
   // Coffee: the featured slot first; a coffee's regular product is hidden while it is featured (productData.js).
   const listedEnma = products.enma.filter((item) => !item.hidden);
@@ -134,6 +137,9 @@ export default function ProductsPage({ lang }) {
         status = 0;
       }
       if (!active) return;
+      const settings = cleanProductSettings(body?.productSettings);
+      // Kept as is while nothing changes (the lists keep their identity between the 30-second checks).
+      setProductSettings((before) => (JSON.stringify(before) === JSON.stringify(settings) ? before : settings));
       const result = classifyAvailability(status, body, [...INVENTORY_MANAGED_SKUS]);
       // Never sell past zero: anything but a complete, enabled answer keeps managed items closed.
       setInventoryMode(result.kind);
@@ -164,8 +170,8 @@ export default function ProductsPage({ lang }) {
   const stockStatus = (item) => stockStatusOf(item, inventoryState);
   // The structured data (SEO) says what the store says: in stock, sold out or not yet on sale.
   useEffect(() => {
-    updateProductJsonLd((item) => stockStatusOf(item, { mode: inventoryMode, quantities: inventoryAvailability, saleStatuses }));
-  }, [inventoryMode, inventoryAvailability, saleStatuses]);
+    updateProductJsonLd((item) => stockStatusOf(item, { mode: inventoryMode, quantities: inventoryAvailability, saleStatuses }), productSettings);
+  }, [inventoryMode, inventoryAvailability, saleStatuses, productSettings]);
 
 
 
