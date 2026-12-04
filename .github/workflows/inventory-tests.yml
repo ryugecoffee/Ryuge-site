@@ -131,6 +131,13 @@ on:
       - 'server/shop-passkey*'
       - 'server/approved-bean-records.js'
       - 'server/admin-products.js'
+      # ChatGPT の MCP 連携と商品の非公開・価格 (2026-12-04)
+      - 'server/mcp-*'
+      - 'server/product-settings.js'
+      - 'src/pages/AdminConnectPage.jsx'
+      - 'src/lib/productSettings.js'
+      - 'src/pages/ProductsPage.jsx'
+      - 'docs/chatgpt-mcp.md'
       - 'docs/admin-login-recovery.md'
       - 'src/components/admin/**'
       - 'src/lib/shopAdmin.js'
@@ -184,6 +191,10 @@ jobs:
           node --check server/shop-passkey.js
           node --check server/approved-bean-records.js
           node --check server/admin-products.js
+          node --check server/product-settings.js
+          node --check server/mcp-oauth.js
+          node --check server/mcp-server.js
+          node --check server/mcp-tools.js
       - name: Install site dependencies
         run: npm ci
       - name: Install payment server dependencies
@@ -204,6 +215,7 @@ jobs:
           server/sale-status.js server/product-transfers.js src/components/admin/ProductBoard.jsx src/lib/saleState.js src/lib/seo.js
           src/components/StoreStory.jsx src/lib/siteLinks.js src/lib/storeAccess.js src/pages/AccessSection.jsx src/App.jsx
           server/bean-stock.js server/bean-ops.js server/bean-report.js server/bean-registry.js server/shop-passkey.js server/approved-bean-records.js server/admin-products.js
+          server/product-settings.js server/mcp-oauth.js server/mcp-server.js server/mcp-tools.js src/pages/AdminConnectPage.jsx src/lib/productSettings.js
           src/components/admin src/lib/shopAdmin.js src/lib/beanAdmin.js src/lib/subscriptionShippingAdmin.js
           server/*.test.js
       - name: Build site preview
@@ -219,7 +231,7 @@ jobs:
         run: >
           npx --yes firebase-tools@13.35.1 emulators:exec --only firestore
           --project demo-ryuge-inventory
-          "node --test --test-concurrency=1 server/inventory-firestore-emulator.test.js server/coffee-subscription-emulator.test.js server/coffee-subscription-fulfillment-emulator.test.js server/order-fulfillment-emulator.test.js server/factory-store-ops-emulator.test.js server/sale-status-emulator.test.js server/bean-stock-emulator.test.js"
+          "node --test --test-concurrency=1 server/inventory-firestore-emulator.test.js server/coffee-subscription-emulator.test.js server/coffee-subscription-fulfillment-emulator.test.js server/order-fulfillment-emulator.test.js server/factory-store-ops-emulator.test.js server/sale-status-emulator.test.js server/bean-stock-emulator.test.js server/mcp-emulator.test.js"
       # Factory orders and shipping, notices (2026-11-22): their own step, so the unit test list above stays as it is.
       - name: Unit tests (Factory store operations and notices)
         run: node --test server/factory-store-ops.test.js

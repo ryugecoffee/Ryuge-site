@@ -18,11 +18,13 @@ const saleStatus = require("./sale-status");
 
 async function adminProducts(db, { now = Date.now(), inventoryEnabled = true, catalog = CATALOG } = {}) {
   const status = require("./factory-inventory-status");
-  const [bags, beanRows, flags, names] = await Promise.all([
+  const productSettings = require("./product-settings");
+  const [bags, beanRows, flags, names, settings] = await Promise.all([
     status.status(db, { now, inventoryEnabled, catalog }),
     beans.beansOverview(db, { catalog }),
     saleStatus.storefrontFlags(),
     require("./order-fulfillment").productNames(),
+    productSettings.current(db, { now, fresh: true }),
   ]);
   const items = new Map(bags.items.map((i) => [i.sku, i]));
   const lots = new Map(bags.lots.map((l) => [l.lot, l]));
@@ -35,9 +37,18 @@ async function adminProducts(db, { now = Date.now(), inventoryEnabled = true, ca
     const featuredOf = sourceOfFeaturedSku(sku);
     const beanId = beanBySku(sku);
     const bean = beanId ? beanRows.find((b) => b.beanId === beanId) : null;
-    const storefront = i ? i.storefront : f ? saleStatus.storefrontState({ sku, flags, sale: null, available: 0, catalog, inventoryEnabled }) : "hidden";
+    const set = settings[sku] || null;
+    const hiddenByShop = set?.hidden === true;
+    const rawStorefront = i ? i.storefront : f ? saleStatus.storefrontState({ sku, flags, sale: null, available: 0, catalog, inventoryEnabled }) : "hidden";
+    // 非公開 (server/product-settings.js): not listed and not sold, whatever the stock says.
+    const storefront = hiddenByShop ? "hidden" : rawStorefront;
+    const editable = Boolean(p) && p.featured !== true;
+    const fixed = p ? productSettings.priceFixed(p) : true;
     return {
-      sku, name: names[sku] || names[featuredOf] || sku, price: p ? p.price : null, kind: p?.kind || "beans", contentG: p?.contentG || null,
+      sku, name: names[sku] || names[featuredOf] || sku, price: p ? (set?.price && !fixed ? set.price : p.price) : null, basePrice: p ? p.price : null,
+      priceSet: Boolean(set?.price) && !fixed, hiddenByShop, settings: editable ? { priceFixed: fixed, priceRange: fixed ? null : productSettings.priceRange(p),
+        canHide: !hiddenByShop && rawStorefront !== "hidden", canUnhide: hiddenByShop, hiddenByCode: !hiddenByShop && rawStorefront === "hidden" } : null,
+      kind: p?.kind || "beans", contentG: p?.contentG || null,
       managed: p ? p.managedStock === true : Boolean(i), controlled: saleStatus.isControlled(sku, catalog), saleStatus: i?.saleStatus ?? null,
       storefront, listed: storefront !== "hidden",
       // Bags (null when the product is sold without counting).
@@ -73,7 +84,7 @@ const REQUEST_RE = /^[A-Za-z0-9_-]{12,100}$/;
 class AdjustError extends Error { constructor(code, status = 400, detail = null) { super(code); this.code = code; this.status = status; this.detail = detail; } }
 const refuse = (code, status = 400, detail = null) => { throw new AdjustError(code, status, detail); };
 
-async function adjustBags(db, { sku, delta, reason, note = "", requestId, actor }, { now = Date.now(), catalog = CATALOG } = {}) {
+async function adjustBags(db, { sku, delta, reason, note = "", requestId, actor, channel = "shop-admin-adjust" }, { now = Date.now(), catalog = CATALOG, dryRun = false } = {}) {
   const p = Object.prototype.hasOwnProperty.call(catalog, sku) ? catalog[sku] : null;
   if (!p || p.managedStock !== true) refuse("NOT_COUNTED");
   if (p.lot || p.stockFrom || p.featured || p.featuredAs || p.featuredOnly) refuse("ADJUST_ELSEWHERE");
@@ -82,7 +93,8 @@ async function adjustBags(db, { sku, delta, reason, note = "", requestId, actor 
   if (typeof note !== "string" || note.length > 300) refuse("INVALID_NOTE");
   if (reason === "other" && !note.trim()) refuse("REASON_REQUIRED");
   if (!REQUEST_RE.test(String(requestId || ""))) refuse("INVALID_REQUEST_ID");
-  if (!/^shop-staff:[a-f0-9]{6,64}$/.test(String(actor || ""))) refuse("FORBIDDEN", 403);
+  if (!["shop-admin-adjust", "mcp-chatgpt"].includes(channel)) refuse("FORBIDDEN", 403);
+  if (!/^(shop-staff:[a-f0-9]{6,64}|mcp-chatgpt:[a-f0-9]{8,32})$/.test(String(actor || ""))) refuse("FORBIDDEN", 403);
   const invRef = db.collection("inventory").doc(sku);
   const adjRef = db.collection("inventoryAdjustments").doc(requestId);
   const rtoRef = db.collection(beans.RTO).doc(sku);
@@ -98,6 +110,7 @@ async function adjustBags(db, { sku, delta, reason, note = "", requestId, actor 
     const d = inv.exists ? inv.data() || {} : { ready: 0, held: 0, sold: 0 };
     if (![d.ready, d.held, d.sold].every((n) => Number.isSafeInteger(n) && n >= 0) || d.held > d.ready) refuse("INVALID_INVENTORY_STATE", 409);
     if (d.ready + delta < d.held) refuse("BELOW_HELD", 409, { free: d.ready - d.held });
+    if (dryRun) return { sku, applied: false, dryRun: true, delta, before: { ready: d.ready, held: d.held, sold: d.sold }, remaining: d.ready + delta - d.held };
     const before = { ready: d.ready, held: d.held, sold: d.sold };
     const after = { ...before, ready: d.ready + delta };
     const at = new Date(now);
@@ -105,7 +118,7 @@ async function adjustBags(db, { sku, delta, reason, note = "", requestId, actor 
     else tx.create(invRef, { ...after, createdAt: at, createdBy: "admin:adjust" });
     const remaining = after.ready - after.held;
     tx.create(adjRef, { sku, action: delta > 0 ? "stock_in" : "stock_out", quantity: Math.abs(delta), delta, reason, note: note.trim(), actor, requestId,
-      before, after, remaining, channel: "shop-admin-adjust", createdAt: at });
+      before, after, remaining, channel, createdAt: at });
     return { sku, applied: true, delta, remaining };
   }));
 }

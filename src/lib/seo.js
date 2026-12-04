@@ -5,6 +5,7 @@
 import { PRODUCT_DATA } from "../productData.js";
 import { CANONICAL_ORIGIN, canonicalUrl } from "./canonical.js";
 import { stockStatusOf } from "./saleState.js";
+import { applyProductSettings } from "./productSettings.js";
 
 const SITE_URL = CANONICAL_ORIGIN;
 
@@ -67,11 +68,13 @@ const AVAILABILITY = { available: "https://schema.org/InStock", unmanaged: "http
 const BEFORE_ANSWER = (p) => stockStatusOf(p, { mode: "checking" });
 const availabilityOf = (p, stateOf) => AVAILABILITY[stateOf(p)] || "https://schema.org/OutOfStock";
 
-export function buildProductJsonLd(stateOf = BEFORE_ANSWER) {
+// settings: the CEO's prices and 非公開 (src/lib/productSettings.js), once the payment server has sent them.
+export function buildProductJsonLd(stateOf = BEFORE_ANSWER, settings = null) {
+  const data = applyProductSettings(PRODUCT_DATA, settings);
   const products = [
-    ...(PRODUCT_DATA.enma || []),
-    ...(PRODUCT_DATA.woodbox || []),
-    ...(PRODUCT_DATA.bag || []),
+    ...(data.enma || []),
+    ...(data.woodbox || []),
+    ...(data.bag || []),
   ].filter((p) => !p.archived && !p.hidden);
 
   return {
@@ -111,9 +114,9 @@ export function injectProductJsonLd() {
 }
 
 // The store page, after each answer of the payment server (src/pages/ProductsPage.jsx).
-export function updateProductJsonLd(stateOf) {
+export function updateProductJsonLd(stateOf, settings = null) {
   if (!document.getElementById(JSONLD_ID)) injectProductJsonLd();
-  document.getElementById(JSONLD_ID).textContent = JSON.stringify(buildProductJsonLd(stateOf));
+  document.getElementById(JSONLD_ID).textContent = JSON.stringify(buildProductJsonLd(stateOf, settings));
 }
 
 export function removeProductJsonLd() {

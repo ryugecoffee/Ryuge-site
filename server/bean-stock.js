@@ -60,7 +60,7 @@ const MAX_NOTE = 500;
 const MAX_PACK_BAGS = 200;
 const REQUEST_RE = /^[A-Za-z0-9_-]{12,100}$/;
 const ROAST_ID_RE = /^roast_[a-f0-9]{24}$/;
-const ACTOR_RE = /^(shop-staff:[a-f0-9]{6,64}|factory-chatgpt:[0-9a-f-]{36}|approved:[a-z0-9-]{3,60})$/;
+const ACTOR_RE = /^(shop-staff:[a-f0-9]{6,64}|factory-chatgpt:[0-9a-f-]{36}|mcp-chatgpt:[a-f0-9]{8,32}|approved:[a-z0-9-]{3,60})$/;
 const MAX_BATCH = 20;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 

@@ -5016,6 +5016,25 @@ html[lang="es"] .story-body {
 .pb-history ul { margin: 0; padding: 0; list-style: none; }
 .pb-history li { display: grid; grid-template-columns: 7.5em 1fr auto; gap: 8px; padding: 5px 0; font-size: 0.78rem; color: rgba(255, 255, 255, 0.75); border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
 .pb-who { color: rgba(255, 255, 255, 0.45); }
+/* 2026-12-04: simpler detail — bean grams on one line, rarer work behind 「その他の操作」, history folded. */
+.pb-facts dd small { font-size: 0.7rem; color: rgba(255, 255, 255, 0.5); }
+.pb-beans { margin: 0; font-size: 0.8rem; color: rgba(255, 255, 255, 0.7); line-height: 1.6; }
+.pb-beans strong { font-weight: 500; color: #f4efe6; }
+.pb-tools .pb-more { border-style: dashed; color: rgba(255, 255, 255, 0.6); }
+.pb-h { margin: 6px 0 0; font-size: 0.78rem; font-weight: 500; color: rgba(255, 255, 255, 0.6); }
+.pb-h:first-child { margin-top: 0; }
+.pb-row .pb-state { align-self: center; margin-right: auto; }
+.pb-was { margin-left: 4px; font-size: 0.75rem; color: rgba(255, 255, 255, 0.5); }
+.pb-history summary { cursor: pointer; font-size: 0.86rem; color: rgba(255, 255, 255, 0.8); padding: 4px 0; }
+.adm-connect { max-width: 520px; margin: 40px auto; padding: 0 16px; display: flex; flex-direction: column; gap: 14px; color: #f4efe6; }
+.adm-connect h1 { font-size: 1.25rem; font-weight: 500; margin: 0; }
+.adm-connect ul { margin: 0; padding-left: 1.2em; font-size: 0.88rem; line-height: 1.7; color: rgba(255, 255, 255, 0.8); }
+.adm-connect .subm-choice { text-align: left; padding: 10px 12px; }
+.adm-connect .pb-row { flex-direction: column; }
+.mcp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.mcp-list li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 8px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.04); font-size: 0.84rem; }
+.mcp-list li > span:first-child { flex: 1; min-width: 12em; }
+.mcp-audit li { display: grid; grid-template-columns: 7.5em 1fr auto; gap: 8px; padding: 4px 0; font-size: 0.78rem; color: rgba(255, 255, 255, 0.75); border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
 @media (min-width: 1100px) {
   /* Wide: the board stays usable beside the panel (no dimming, room kept on the right). */
   .pb-panel-wrap { left: auto; width: 460px; background: none; }

@@ -18,6 +18,7 @@ const featuredStock = require("./featured-stock");
 const productTransfers = require("./product-transfers");
 const beanStock = require("./bean-stock");
 const saleStatus = require("./sale-status");
+const productSettings = require("./product-settings");
 const { orderNotice } = require("./order-notice");
 const refunds = require("./refunds");
 const factoryRefundApi = require("./factory-refund-api");
@@ -108,6 +109,12 @@ app.post(factoryRefundApi.PATH, express.raw({ type: "application/json", limit: "
 
 app.use(express.json());
 app.use(cors());
+
+// ChatGPT から店舗を操作する MCP (server/mcp-server.js) and its OAuth (server/mcp-oauth.js), CEO 2026-12-04: the CEO approves
+// the connection with a passkey on coffee.ryuge.biz/admin/connect. Off (404) with MCP_ENABLED=false; read-only with
+// MCP_WRITE_ENABLED=false. docs/chatgpt-mcp.md.
+app.use(require("./mcp-oauth").createPublicRouter({ getDb: () => db }));
+app.use(require("./mcp-server").createHandler({ getDb: () => db }));
 
 // 珈琲の定期便 sign-up (server/coffee-subscription-checkout.js): 404 unless COFFEE_SUBSCRIPTION_ENABLED=true and the five
 // STRIPE_PRICE_COFFEE_SUB_* price ids are set. Sign-ups also stay paused on the store (src/productData.js).
@@ -648,8 +655,11 @@ app.post("/internal/orders/refund", async (req, res) => {
   }
 });
 
+// 価格・非公開 (server/product-settings.js): only the products the CEO changed; the store applies them. Unreadable: none sent
+// (the store shows its own prices; checkout still uses the server's and refuses a hidden product).
+const storeProductSettings = () => productSettings.current(db).then((s) => productSettings.publicSettings(s)).catch(() => ({}));
 app.get("/inventory/availability", async (req, res) => {
-  if (!INVENTORY_ENABLED) return res.json({ enabled: false });
+  if (!INVENTORY_ENABLED) return res.json({ enabled: false, productSettings: await storeProductSettings() });
   reconcileSoon();
   try {
     const ids = String(req.query.ids || "").split(",").filter(Boolean);
@@ -660,7 +670,7 @@ app.get("/inventory/availability", async (req, res) => {
     // 受注後焙煎 (server/bean-stock.js): products whose bags on sale are still to be roasted after the order; the store says so.
     let roastToOrder = [];
     try { roastToOrder = Object.entries(await beanStock.roastToOrder(db, { skus: ids })).filter(([, r]) => r.open > 0).map(([sku]) => sku); } catch { roastToOrder = []; }
-    return res.json({ enabled: true, quantities, saleStatuses, roastToOrder });
+    return res.json({ enabled: true, quantities, saleStatuses, roastToOrder, productSettings: await storeProductSettings() });
   } catch {
     return res.status(500).json({ error: "INVENTORY_UNAVAILABLE" });
   }
