@@ -71,6 +71,66 @@ async function factoryReport(db, { text, requestId, dryRun }, { env, now = Date.
   }
 }
 
+// beans.record (2026-12-04): the CEO's daily stock work from ChatGPT as structured fields (Factory fills them from the
+// conversation), the same functions and checks as the admin page: 入荷・棚卸し (green), 焙煎 (roast), 店舗使用・試飲・廃棄
+// (usage, store pool only), 店舗用⇄オンライン用 (transfer), 袋詰め (pack), 受注後焙煎 (rto_offer / rto_pack / rto_withdraw) and
+// 販売状態 (sale_status, products under sale control: on sale only with a free bag, as on the admin page).
+// No approval card (routine work, CEO 2026-12-04); in its place: the Factory signature and one-time nonce, the kill switch
+// FACTORY_BEAN_OPS_ENABLED=false, a UUID request id (sent again: the first answer), strict fields per action, duplicate
+// checks, every stock check, and the audit (actor factory-chatgpt:<CEO>, channel factory-chatgpt). It never changes prices,
+// orders, payments, refunds, shipping or 定期便. dryRun: true checks the fields only and writes nothing.
+const RECORD_FIELDS = {
+  green_receive: ["beanId", "grams", "note"],
+  green_count: ["beanId", "grams", "note"],
+  roast: ["beanId", "date", "greenG", "roastedG", "storeG", "onlineG", "note", "batch"],
+  usage: ["beanId", "date", "kind", "grams", "note", "batch"],
+  transfer: ["beanId", "from", "to", "grams", "note"],
+  pack: ["beanId", "sku", "bags"],
+  rto_offer: ["beanId", "sku", "bags", "greenPerBagG"],
+  rto_pack: ["beanId", "sku", "bags"],
+  rto_withdraw: ["beanId", "sku", "bags"],
+  sale_status: ["sku", "status"],
+};
+const RECORD_REFUSALS = new Set([...REFUSALS, "GREEN_COUNT_FIRST", "GREEN_RESERVED_FOR_ORDERS", "NOT_PACKABLE", "INVALID_BAGS", "NO_STOCK_RECORD",
+  "INVALID_INVENTORY_STATE", "INVALID_GREEN_PER_BAG", "GREEN_PER_BAG_LOCKED", "MORE_THAN_UNROASTED", "MORE_THAN_UNSOLD", "INVALID_POOL", "COUNT_DATE_TODAY_ONLY",
+  "INVALID_GREEN_KIND", "NOT_SALE_CONTROLLED", "INVALID_STATUS", "ON_SALE_NEEDS_STOCK", "STOCK_ARRIVES_BY_TRANSFER", "REQUEST_ID_CONFLICT"]);
+
+async function factoryRecord(db, { action, fields, requestId, dryRun }, { env, now = Date.now() }) {
+  if (!Object.prototype.hasOwnProperty.call(RECORD_FIELDS, action)) return { status: "REFUSED", reason: "UNKNOWN_ACTION", actions: Object.keys(RECORD_FIELDS), applied: false };
+  if (!fields || typeof fields !== "object" || Array.isArray(fields)) return { status: "REFUSED", reason: "INVALID_FIELDS", applied: false };
+  const extra = Object.keys(fields).filter((k) => !RECORD_FIELDS[action].includes(k));
+  if (extra.length) return { status: "REFUSED", reason: "INVALID_FIELDS", detail: { allowed: RECORD_FIELDS[action], extra }, applied: false };
+  if (dryRun !== undefined && typeof dryRun !== "boolean") return { status: "REFUSED", reason: "INVALID_FIELDS", applied: false };
+  if (dryRun) return { status: "PREVIEW", action, fields, applied: false };
+  if (!UUID_RE.test(String(requestId || ""))) return { status: "REFUSED", reason: "REQUEST_ID_REQUIRED", applied: false };
+  const f = fields;
+  const opts = { requestId, actor: FACTORY_ACTOR(env), channel: FACTORY_CHANNEL, now, maxAgeDays: FACTORY_MAX_AGE_DAYS };
+  const run = {
+    green_receive: () => beans.green(db, { beanId: f.beanId, kind: "receive", grams: f.grams, note: f.note }, opts),
+    green_count: () => beans.green(db, { beanId: f.beanId, kind: "count", grams: f.grams, note: f.note }, opts),
+    roast: () => beans.recordRoast(db, { beanId: f.beanId, date: f.date, greenG: f.greenG, roastedG: f.roastedG, storeG: f.storeG, onlineG: f.onlineG, note: f.note, batch: f.batch }, opts),
+    usage: () => beans.recordUsage(db, { beanId: f.beanId, date: f.date, kind: f.kind, grams: f.grams, note: f.note, batch: f.batch }, opts),
+    transfer: () => beans.transfer(db, { beanId: f.beanId, from: f.from, to: f.to, grams: f.grams, note: f.note }, opts),
+    pack: () => beans.pack(db, { beanId: f.beanId, sku: f.sku, bags: f.bags }, opts),
+    rto_offer: () => beans.offerRoastToOrder(db, { beanId: f.beanId, sku: f.sku, bags: f.bags, greenPerBagG: f.greenPerBagG }, opts),
+    rto_pack: () => beans.packRoastToOrder(db, { beanId: f.beanId, sku: f.sku, bags: f.bags }, opts),
+    rto_withdraw: () => beans.withdrawRoastToOrder(db, { beanId: f.beanId, sku: f.sku, bags: f.bags }, opts),
+    sale_status: () => require("./sale-status").setStatus(db, { sku: f.sku, status: f.status, requestId, actor: FACTORY_ACTOR(env) }, { now }),
+  }[action];
+  try {
+    const result = await run();
+    // setStatus answers its own `status` (the sale status): returned as saleStatus so RECORDED stays the outcome.
+    const { status: saleState, ...rest } = result;
+    return { ...rest, ...(action === "sale_status" ? { saleStatus: saleState } : {}), status: "RECORDED", action };
+  } catch (error) {
+    const code = error?.code;
+    const known = error instanceof beans.BeanStockError || error?.constructor?.name === "SaleStatusError";
+    if (known && RECORD_REFUSALS.has(code)) return { status: "REFUSED", reason: code, detail: error.detail ?? null, action, applied: false,
+      ...(code === "DUPLICATE_SUSPECTED" ? { message: DUPLICATE_HELP } : {}) };
+    throw error;
+  }
+}
+
 // ---- Admin page (added to the shipping page's router, behind its staff sign-in) ---------------------------------------
 function addRoutes(router, { getDb, clock = Date.now, log = console, env = process.env }) {
   const handle = (fn, { owner = false } = {}) => async (req, res) => {
@@ -78,7 +138,7 @@ function addRoutes(router, { getDb, clock = Date.now, log = console, env = proce
       if (owner && !req.staff?.owner) return res.status(403).json({ error: "OWNER_ONLY" });
       return res.json(await fn(req.body || {}, req));
     } catch (error) {
-      if (error instanceof beans.BeanStockError) return res.status(error.status).json({ error: error.code, detail: error.detail ?? null });
+      if (error instanceof beans.BeanStockError || error instanceof require("./admin-products").AdjustError) return res.status(error.status).json({ error: error.code, detail: error.detail ?? null });
       log.error("Bean ledger failed:", error.message);
       return res.status(500).json({ error: "FAILED" });
     }
@@ -91,6 +151,10 @@ function addRoutes(router, { getDb, clock = Date.now, log = console, env = proce
     return { beans: list, bags: { items: bags.items, lots: bags.lots, subscriptions: bags.subscriptions, openOrders: bags.openOrders, checks: bags.checks,
       adjustments: bags.adjustments }, contentG: Object.fromEntries(Object.entries(CATALOG).filter(([, p]) => p.kind === "beans").map(([sku, p]) => [sku, p.contentG])) };
   }));
+  // 管理画面の商品一覧 (server/admin-products.js): every product with price, sale state, bags and the bean grams, read only.
+  router.get("/admin/products", handle(() => require("./admin-products").adminProducts(getDb(), { now: clock(), inventoryEnabled: env.INVENTORY_ENABLED === "true" })));
+  router.post("/admin/products/adjust", handle((b, req) => require("./admin-products").adjustBags(getDb(), { sku: b.sku, delta: b.delta, reason: b.reason, note: b.note || "",
+    requestId: b.requestId, actor: req.staff.actor }, { now: clock() }), { owner: true }));
   router.get("/beans/roasts", handle((_b, req) => beans.roasts(getDb(), { limit: Number(req.query.limit) || 50 }).then((roasts) => ({ roasts }))));
   router.get("/beans/ledger", handle((_b, req) => beans.ledger(getDb(), { limit: Number(req.query.limit) || 100, beanId: req.query.beanId || null }).then((entries) => ({ entries }))));
   router.post("/beans/roasts", handle((b, req) => beans.recordRoast(getDb(), { beanId: b.beanId, date: b.date, greenG: b.greenG, roastedG: b.roastedG,
@@ -100,8 +164,14 @@ function addRoutes(router, { getDb, clock = Date.now, log = console, env = proce
   router.post("/beans/usage", handle((b, req) => beans.recordUsage(getDb(), { beanId: b.beanId, date: b.date, kind: b.kind, grams: b.grams, pool: b.pool, note: b.note, batch: b.batch },
     opts(b, req, { allowOnline: true, confirmDuplicate: b.confirmDuplicate === true })), { owner: true }));
   router.post("/beans/transfer", handle((b, req) => beans.transfer(getDb(), { beanId: b.beanId, from: b.from, to: b.to, grams: b.grams, note: b.note }, opts(b, req)), { owner: true }));
-  router.post("/beans/green", handle((b, req) => beans.green(getDb(), { beanId: b.beanId, kind: b.kind, grams: b.grams, note: b.note, date: b.date }, opts(b, req)), { owner: true }));
+  router.post("/beans/green", handle((b, req) => beans.green(getDb(), { beanId: b.beanId, kind: b.kind, grams: b.grams, note: b.note, date: b.date },
+    opts(b, req, { confirmDuplicate: b.confirmDuplicate === true })), { owner: true }));
   router.post("/beans/pack", handle((b, req) => beans.pack(getDb(), { beanId: b.beanId, sku: b.sku, bags: b.bags }, opts(b, req)), { owner: true }));
+  // 受注後焙煎 (2026-12-04): unroasted bags offered, packed for orders, or taken off sale.
+  router.post("/beans/rto/offer", handle((b, req) => beans.offerRoastToOrder(getDb(), { beanId: b.beanId, sku: b.sku, bags: b.bags, greenPerBagG: b.greenPerBagG },
+    opts(b, req)), { owner: true }));
+  router.post("/beans/rto/pack", handle((b, req) => beans.packRoastToOrder(getDb(), { beanId: b.beanId, sku: b.sku, bags: b.bags }, opts(b, req)), { owner: true }));
+  router.post("/beans/rto/withdraw", handle((b, req) => beans.withdrawRoastToOrder(getDb(), { beanId: b.beanId, sku: b.sku, bags: b.bags }, opts(b, req)), { owner: true }));
   // A report typed on the page, read the same way as from ChatGPT (preview only; the page then records it with its form).
   router.post("/beans/interpret", handle((b) => {
     const parsed = interpret(String(b.text || ""), { now: clock() });
@@ -109,4 +179,4 @@ function addRoutes(router, { getDb, clock = Date.now, log = console, env = proce
   }));
 }
 
-module.exports = { beanOpsEnabled, factoryStatus, factoryReport, addRoutes, FACTORY_CHANNEL, FACTORY_MAX_AGE_DAYS };
+module.exports = { beanOpsEnabled, factoryStatus, factoryReport, factoryRecord, RECORD_FIELDS, addRoutes, FACTORY_CHANNEL, FACTORY_MAX_AGE_DAYS };

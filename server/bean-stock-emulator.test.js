@@ -21,7 +21,7 @@ test.before(async () => {
   const app = admin.initializeApp({ projectId: "demo-ryuge-inventory" }, "bean-stock-" + crypto.randomUUID());
   db = admin.firestore(app);
   beans = require("./bean-stock");
-  for (const c of [beans.STOCK, beans.ROASTS, beans.LEDGER, beans.OPS, beans.DUP_KEYS]) await db.recursiveDelete(db.collection(c));
+  for (const c of [beans.STOCK, beans.ROASTS, beans.LEDGER, beans.OPS, beans.DUP_KEYS, beans.RTO, "inventory", "inventoryAdjustments", "productSaleStatus", "productSaleStatusLog"]) await db.recursiveDelete(db.collection(c));
 });
 
 const stock = async (id) => { const d = (await db.collection("beanStock").doc(id).get()).data(); return d && { greenG: d.greenG, storeG: d.storeG, onlineG: d.onlineG }; };
@@ -259,4 +259,86 @@ test("Jennifer finding 1: an untracked late roast corrected to the count's day o
   // Void: the 420 g come back once.
   await beans.correctRoast(db, { roastId: r.roastId, void: true, reason: "テスト" }, { ...CH, requestId: rid(), now: day(6) + 1000 });
   assert.equal((await stock(bean)).greenG, 3000);
+});
+
+// ---- 受注後焙煎 (2026-12-04): Panama and Kenya, 2 kg of green each, 15 bags each before roasting ----------------------
+const inv = async (sku) => { const d = (await db.collection("inventory").doc(sku).get()).data(); return d && { ready: d.ready, held: d.held, sold: d.sold }; };
+const open_ = async (sku) => (await db.collection("roastToOrder").doc(sku).get()).data()?.open ?? 0;
+const PANAMA = { beanId: "panama-talamancas-geisha", sku: "enma-panama-talamancas-geisha" };
+
+test("roast to order: offered against counted green only, 15 bags at 125 g set 1,875 g aside, the 16th and 17th refused", { skip }, async () => {
+  await assert.rejects(beans.offerRoastToOrder(db, { ...PANAMA, bags: 15 }, { ...CH, requestId: rid(), now: NOW }), /GREEN_COUNT_FIRST/);
+  assert.equal(await inv(PANAMA.sku), undefined);
+  await beans.green(db, { beanId: PANAMA.beanId, kind: "count", grams: 2000 }, { ...CH, requestId: rid(), now: NOW });
+  const r = await beans.offerRoastToOrder(db, { ...PANAMA, bags: 15 }, { ...CH, requestId: rid(), now: NOW });
+  assert.deepEqual([r.unroastedBags, r.remainingBags, r.greenReservedG], [15, 15, 1875]);
+  assert.deepEqual(await inv(PANAMA.sku), { ready: 15, held: 0, sold: 0 });
+  // Not roasted: the gram ledger still shows only green beans.
+  assert.deepEqual(await stock(PANAMA.beanId), { greenG: 2000, storeG: 0, onlineG: 0 });
+  await assert.rejects(beans.offerRoastToOrder(db, { ...PANAMA, bags: 2 }, { ...CH, requestId: rid(), now: NOW }), /INSUFFICIENT_GREEN_STOCK/);
+  await assert.rejects(beans.offerRoastToOrder(db, { ...PANAMA, bags: 1, greenPerBagG: 130 }, { ...CH, requestId: rid(), now: NOW }), /GREEN_PER_BAG_LOCKED/);
+  const audit = (await db.collection("inventoryAdjustments").where("sku", "==", PANAMA.sku).get()).docs.map((d) => d.data());
+  assert.deepEqual(audit.map((a) => [a.action, a.quantity, a.roastToOrder, a.channel]), [["stock_in", 15, true, "shop-admin-roast-to-order"]]);
+});
+
+test("roast to order: a roast for the shop that would use the reserved green is refused and writes nothing", { skip }, async () => {
+  const before = await stock(PANAMA.beanId);
+  await assert.rejects(beans.recordRoast(db, { beanId: PANAMA.beanId, date: "2026-12-02", greenG: 200, roastedG: 168, storeG: 168, onlineG: 0 },
+    { ...CH, requestId: rid(), now: NOW }), /GREEN_RESERVED_FOR_ORDERS/);
+  assert.deepEqual(await stock(PANAMA.beanId), before);
+  // A transfer from online to the shop is refused for the same reason once roasted beans are owed to the orders.
+});
+
+test("roast to order: roasted for the orders, packed for them (bags on sale unchanged), then the rest taken off sale", { skip }, async () => {
+  await beans.recordRoast(db, { beanId: PANAMA.beanId, date: "2026-12-02", greenG: 1000, roastedG: 840, storeG: 0, onlineG: 840 }, { ...CH, requestId: rid(), now: NOW });
+  assert.deepEqual(await stock(PANAMA.beanId), { greenG: 1000, storeG: 0, onlineG: 840 });
+  // Moving roasted beans meant for the orders to the shop would leave the remaining bags short of green: refused.
+  await assert.rejects(beans.transfer(db, { beanId: PANAMA.beanId, from: "online", to: "store", grams: 400 }, { ...CH, requestId: rid(), now: NOW }), /GREEN_RESERVED_FOR_ORDERS/);
+  // Packing as ordinary extra bags would sell more bags than there are beans for: refused for the same reason.
+  await assert.rejects(beans.pack(db, { ...PANAMA, bags: 8 }, { ...CH, requestId: rid(), now: NOW }), /GREEN_RESERVED_FOR_ORDERS/);
+  const packed = await beans.packRoastToOrder(db, { ...PANAMA, bags: 8 }, { ...CH, requestId: rid(), now: NOW });
+  assert.deepEqual([packed.unroastedBags, packed.grams], [7, 800]);
+  assert.deepEqual(await stock(PANAMA.beanId), { greenG: 1000, storeG: 0, onlineG: 40 });
+  assert.deepEqual(await inv(PANAMA.sku), { ready: 15, held: 0, sold: 0 });
+  await assert.rejects(beans.packRoastToOrder(db, { ...PANAMA, bags: 8 }, { ...CH, requestId: rid(), now: NOW }), /MORE_THAN_UNROASTED/);
+  await assert.rejects(beans.withdrawRoastToOrder(db, { ...PANAMA, bags: 8 }, { ...CH, requestId: rid(), now: NOW }), /MORE_THAN_UNSOLD/);
+  const w = await beans.withdrawRoastToOrder(db, { ...PANAMA, bags: 2 }, { ...CH, requestId: rid(), now: NOW });
+  assert.deepEqual([w.unroastedBags, w.remainingBags], [5, 13]);
+  assert.equal(await open_(PANAMA.sku), 5);
+  // The ledger keeps every step.
+  const ops = (await db.collection("beanLedger").where("beanId", "==", PANAMA.beanId).get()).docs.map((d) => d.data().op).sort();
+  assert.deepEqual(ops, ["green", "roast", "rto_offer", "rto_pack", "rto_withdraw"]);
+});
+
+test("green arrival: the same bean and weight twice within 7 days is refused unless confirmed (2 kg is not counted twice)", { skip }, async () => {
+  const kenya = "kenya-kirinyaga-markia";
+  await beans.green(db, { beanId: kenya, kind: "count", grams: 0 }, { ...CH, requestId: rid(), now: NOW });
+  await beans.green(db, { beanId: kenya, kind: "receive", grams: 2000 }, { ...CH, requestId: rid(), now: NOW });
+  await assert.rejects(beans.green(db, { beanId: kenya, kind: "receive", grams: 2000 }, { ...CH, requestId: rid(), now: NOW + 3600e3 }), /DUPLICATE_SUSPECTED/);
+  assert.deepEqual(await stock(kenya), { greenG: 2000, storeG: 0, onlineG: 0 });
+  await beans.green(db, { beanId: kenya, kind: "receive", grams: 2000 }, { ...CH, requestId: rid(), now: NOW + 3600e3, confirmDuplicate: true });
+  assert.equal((await stock(kenya)).greenG, 4000);
+});
+
+test("ChatGPT (beans.record): Kenya counted, 15 bags offered and put on sale; unknown fields and actions refused; nothing without a request id", { skip }, async () => {
+  const ops = require("./bean-ops");
+  const env = { FACTORY_CEO_USER_ID: "1b7c6a52-3f4e-4d8a-9c6b-2e1f0a9d8c7b" };
+  const uuid = () => crypto.randomUUID();
+  const sku = "enma-kenya-kirinyaga-markia";
+  assert.equal((await ops.factoryRecord(db, { action: "price", fields: {}, requestId: uuid() }, { env, now: NOW })).reason, "UNKNOWN_ACTION");
+  assert.equal((await ops.factoryRecord(db, { action: "rto_offer", fields: { beanId: "kenya-kirinyaga-markia", sku, bags: 15, price: 1 }, requestId: uuid() }, { env, now: NOW })).reason, "INVALID_FIELDS");
+  assert.equal((await ops.factoryRecord(db, { action: "rto_offer", fields: { beanId: "kenya-kirinyaga-markia", sku, bags: 15 } }, { env, now: NOW })).reason, "REQUEST_ID_REQUIRED");
+  // On sale is refused while no bag is offered.
+  const early = await ops.factoryRecord(db, { action: "sale_status", fields: { sku, status: "on_sale" }, requestId: uuid() }, { env, now: NOW });
+  assert.deepEqual([early.status, early.reason], ["REFUSED", "ON_SALE_NEEDS_STOCK"]);
+  const id = uuid();
+  const offer = await ops.factoryRecord(db, { action: "rto_offer", fields: { beanId: "kenya-kirinyaga-markia", sku, bags: 15 }, requestId: id }, { env, now: NOW + 7200e3 });
+  assert.deepEqual([offer.status, offer.unroastedBags, offer.reason], ["RECORDED", 15, undefined]);
+  const again = await ops.factoryRecord(db, { action: "rto_offer", fields: { beanId: "kenya-kirinyaga-markia", sku, bags: 15 }, requestId: id }, { env, now: NOW + 7200e3 });
+  assert.equal(again.applied, false);
+  assert.deepEqual(await inv(sku), { ready: 15, held: 0, sold: 0 });
+  const sale = await ops.factoryRecord(db, { action: "sale_status", fields: { sku, status: "on_sale" }, requestId: uuid() }, { env, now: NOW + 7200e3 });
+  assert.deepEqual([sale.status, sale.status === "RECORDED" ? (await db.collection("productSaleStatus").doc(sku).get()).data().status : null], ["RECORDED", "on_sale"]);
+  const entry = (await db.collection("beanLedger").doc(id).get()).data();
+  assert.deepEqual([entry.channel, entry.actor], ["factory-chatgpt", `factory-chatgpt:${env.FACTORY_CEO_USER_ID}`]);
 });

@@ -41,7 +41,8 @@ const STORE_SHIP_OPS = new Set(["fulfillment.prepare", "fulfillment.ship"]);
 // beans.report takes no approval record by design (a daily record; see server/bean-ops.js for what stands in its place):
 // it cannot change bags on sale, prices, orders, payments or 定期便.
 const BEAN_READ_OPS = new Set(["beans.status"]);
-const BEAN_WRITE_OPS = new Set(["beans.report"]);
+// beans.record (2026-12-04): the same daily work as structured fields (入荷・棚卸し・焙煎・店舗使用・袋詰め・受注後焙煎・販売状態).
+const BEAN_WRITE_OPS = new Set(["beans.report", "beans.record"]);
 const refundOpsEnabled = (env) => env.FACTORY_REFUND_OPS_ENABLED === "true";
 // factory.features (2026-11-23): which of the switches above are on, as booleans only, so Factory's list of what it
 // can do (ChatGPT factory_capabilities, Jennifer) shows what will really answer. It reads no order, contract or
@@ -91,6 +92,7 @@ const FIELDS = {
   "factory.features": ["nonce", "op"],
   "beans.status": ["nonce", "op"],
   "beans.report": ["nonce", "op", "text", "requestId", "dryRun"],
+  "beans.record": ["nonce", "op", "action", "fields", "requestId", "dryRun"],
 };
 
 function parse(rawBody) {
@@ -225,6 +227,7 @@ async function process_({ db, stripe, env, rawBody, timestamp, signature, now, s
         { actor: "factory-ceo:" + env.FACTORY_CEO_USER_ID, now, sendMail, log, onMailFailed });
     case "beans.status": return beanOps.factoryStatus(db, { now });
     case "beans.report": return beanOps.factoryReport(db, { text: body.text, requestId: body.requestId, dryRun: body.dryRun }, { env, now });
+    case "beans.record": return beanOps.factoryRecord(db, { action: body.action, fields: body.fields, requestId: body.requestId, dryRun: body.dryRun }, { env, now });
     default: return deny("INVALID_OPERATION");
   }
 }

@@ -211,10 +211,13 @@ test("store: 禅の深煎り（ペルー） top left as 「今、飲んでほし
   assert.match(page, /stockStatus\(activeItem\) === "comingSoon" \? \(\s*<button className="modal-cta-link is-disabled" disabled>/);
   // The admin page has the tab; the routes are behind the staff sign-in of the shipping page.
   const admin = fs.readFileSync(path.join(__dirname, "..", "src", "pages", "SubscriptionShippingAdminPage.jsx"), "utf8");
-  // 2026-12-02: the panel lives in 管理画面 → 商品・オンライン; the earlier ?tab=products opens that tab.
-  assert.match(admin, /online: "商品・オンライン"/);
-  assert.ok(admin.includes('tab === "online" && <><OnlinePanel {...props} /><ProductSalesPanel'));
-  assert.match(admin, /if \(asked === "products"\) return "online";/);
+  // 2026-12-04: the sale status is set on the product's card in 管理画面 → 商品 (the default tab; ?tab=products and the
+  // earlier bean tabs open it).
+  assert.match(admin, /const TABS = \{ products: "商品",/);
+  assert.ok(admin.includes('{tab === "products" && <ProductBoard '));
+  assert.match(admin, /const tab = OLD_TABS\[asked\] \|\| asked;/);
+  const board = fs.readFileSync(path.join(__dirname, "..", "src", "components", "admin", "ProductBoard.jsx"), "utf8");
+  assert.ok(board.includes("shippingApi.productStatus({ sku: p.sku, status, requestId })"));
   const fulfillment = fs.readFileSync(path.join(__dirname, "coffee-subscription-fulfillment.js"), "utf8");
   assert.ok(fulfillment.indexOf('require("./sale-status").addRoutes(router') > fulfillment.indexOf("router.use(auth.guard);"));
 });
@@ -338,7 +341,7 @@ test("review fixes: empty source closes the move; featured coffees can't be move
   // The concierge reads the answer with the store's own classifyAvailability (same fail-open rule).
   const concierge = fs.readFileSync(path.join(__dirname, "..", "api", "coffee-concierge.js"), "utf8");
   assert.match(concierge, /const result = classifyAvailability\(status, body, ids, \{ failOpen: process\.env\.VERCEL_ENV === "production" \}\);/);
-  // The admin page drops every saved request id after a success.
-  const panel = fs.readFileSync(path.join(__dirname, "..", "src", "components", "ProductSalesPanel.jsx"), "utf8");
-  assert.match(panel, /if \(r\.status === 200\) \{\n(\s+\/\/[^\n]*\n)*\s+ids\.current = \{\};/);
+  // The admin page drops its saved request id after a success (one id per form until it succeeds).
+  const panel = fs.readFileSync(path.join(__dirname, "..", "src", "components", "admin", "ProductBoard.jsx"), "utf8");
+  assert.match(panel, /if \(r\.status === 200\) \{\n\s+id\.current = null;/);
 });

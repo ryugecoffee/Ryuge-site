@@ -9,6 +9,11 @@
 //   beanLedger/{requestId} one entry per change: what moved (change), before and after, who, from where, why
 //   beanOps/{requestId}    the request id of every change: sent again it answers the first result and changes nothing;
 //                          reused for different content it is refused (REQUEST_ID_CONFLICT)
+//   roastToOrder/{sku}     受注後焙煎 (2026-12-04): bags offered for sale before they are roasted. open = bags promised to
+//                          customers or still offered that are not roasted yet; greenPerBagG = green beans set aside per bag.
+//                          The bags themselves are the ordinary inventory/{sku}.ready (checkout, limits, holds and refunds
+//                          unchanged); this record only says how many of them are still unroasted, so they are never
+//                          shown or counted as roasted, and the green beans they need stay set aside (see greenReserved).
 //   beanDupKeys/{sha}      the same roast (date, bean, green, roasted) or the same usage within 30 minutes is refused as a
 //                          suspected double report (DUPLICATE_SUSPECTED), unless it is numbered (batch: 「2回目」, a
 //                          legitimate second roast of the same weights that day) or the CEO confirms it on the admin page.
@@ -38,6 +43,10 @@ const LEDGER = "beanLedger";
 const OPS = "beanOps";
 const DUP_KEYS = "beanDupKeys";
 const ADJUSTMENTS = "inventoryAdjustments"; // the existing audit of bag changes (server/inventory-adjustments.js)
+const RTO = "roastToOrder";
+// Green beans set aside per unroasted bag of 100 g: 125 g allows a roast loss of up to 20 % (the shop's roasts lose 14–18 %).
+const DEFAULT_GREEN_PER_BAG_G = 125;
+const GREEN_PER_BAG_RANGE = { min: 105, max: 160 };
 
 const MAX_GRAMS = 30000;
 const MIN_ROAST_GREEN_G = 50;
@@ -46,6 +55,7 @@ const LOSS_RANGE = { min: 0.08, max: 0.30 };
 const USAGE_KINDS = ["brew", "tasting", "waste"];
 const POOLS = ["store", "online"];
 const DUP_WINDOW_MS = 30 * 60 * 1000;
+const RECEIVE_DUP_WINDOW_MS = 7 * 24 * 3600 * 1000;
 const MAX_NOTE = 500;
 const MAX_PACK_BAGS = 200;
 const REQUEST_RE = /^[A-Za-z0-9_-]{12,100}$/;
@@ -124,12 +134,32 @@ function applyChange(before, change) {
   return after;
 }
 
+// Green beans that must stay for the unroasted bags already offered (受注後焙煎): the roasted grams still owed to those bags
+// (open × contentG), less the roasted online grams already on hand, at greenPerBagG per bag. Never negative.
+function greenReserved(rtoRows, onlineG) {
+  const rows = rtoRows.filter((r) => r.open > 0);
+  if (!rows.length) return 0;
+  const owedG = rows.reduce((n, r) => n + r.open * r.contentG, 0);
+  const missingG = Math.max(0, owedG - onlineG);
+  const perG = Math.max(...rows.map((r) => r.greenPerBagG / r.contentG));
+  return Math.ceil(missingG * perG);
+}
+const rtoOf = (snap, sku, catalog = CATALOG) => {
+  const d = snap && snap.exists ? snap.data() || {} : {};
+  return { sku, open: grams(d.open), greenPerBagG: Number.isSafeInteger(d.greenPerBagG) ? d.greenPerBagG : DEFAULT_GREEN_PER_BAG_G,
+    contentG: catalog[sku]?.contentG || 100 };
+};
+const rtoRef = (db, sku) => db.collection(RTO).doc(sku);
+
 // One change, in one transaction. plan(tx, reads) returns { beanId, change, ledger, writes(tx), result }.
-// reads: the request id record and the bean's stock (read first, as Firestore needs every read before any write).
-async function runOp(db, { op, ctx, digest, beanId, extraReads = async () => ({}), now }, plan) {
+// reads: the request id record, the bean's stock and its 受注後焙煎 records (read first, as Firestore needs every read
+// before any write). No change may leave the counted green beans below what the unroasted bags on offer need
+// (GREEN_RESERVED_FOR_ORDERS); a count (棚卸し) is the truth and is recorded, with a warning, whatever it shows.
+async function runOp(db, { op, ctx, digest, beanId, extraReads = async () => ({}), now, catalog = CATALOG }, plan) {
   const opRef = db.collection(OPS).doc(ctx.requestId);
+  const rtoSkus = BEANS[beanId].packSkus;
   return retryOnContention(() => db.runTransaction(async (tx) => {
-    const [previous, stock] = await Promise.all([tx.get(opRef), tx.get(stockRef(db, beanId))]);
+    const [previous, stock, ...rtoSnaps] = await Promise.all([tx.get(opRef), tx.get(stockRef(db, beanId)), ...rtoSkus.map((sku) => tx.get(rtoRef(db, sku)))]);
     if (previous.exists) {
       const p = previous.data() || {};
       if (p.op !== op || p.digest !== digest || p.actor !== ctx.actor) fail("REQUEST_ID_CONFLICT", 409);
@@ -137,12 +167,27 @@ async function runOp(db, { op, ctx, digest, beanId, extraReads = async () => ({}
     }
     const extra = await extraReads(tx);
     const before = counts(stock);
-    const planned = plan({ before, extra });
+    const rto = rtoSkus.map((sku, i) => rtoOf(rtoSnaps[i], sku, catalog));
+    const planned = plan({ before, extra, rto });
     const after = { ...applyChange(before, planned.change), ...(planned.afterPatch || {}) };
+    const rtoAfter = rto.map((r) => ({ ...r, ...(planned.rtoPatch?.[r.sku] || {}) }));
+    const reservedBefore = greenReserved(rto, before.onlineG);
+    const reserved = greenReserved(rtoAfter, after.onlineG);
+    const warnings = [...(planned.warnings || [])];
+    if (after.greenG !== null && after.greenG < reserved) {
+      // Only a change that makes it worse is refused; a count records what is really there.
+      const worse = after.greenG - reserved < (before.greenG === null ? 0 : before.greenG - reservedBefore);
+      if (op === "green") warnings.push("GREEN_SHORT_FOR_ORDERS");
+      else if (worse) fail("GREEN_RESERVED_FOR_ORDERS", 409, { greenG: after.greenG, reservedG: reserved });
+    }
     const at = new Date(now);
     planned.writes?.(tx, at);
+    for (const r of rtoAfter) {
+      if (!planned.rtoPatch?.[r.sku]) continue;
+      tx.set(rtoRef(db, r.sku), { sku: r.sku, beanId, open: r.open, greenPerBagG: r.greenPerBagG, updatedAt: at, updatedBy: ctx.actor }, { merge: true });
+    }
     tx.set(stockRef(db, beanId), { ...after, updatedAt: at }, { merge: true });
-    const result = { ...planned.result, beanId, stock: after, applied: true, ...(planned.warnings?.length ? { warnings: planned.warnings } : {}) };
+    const result = { ...planned.result, beanId, stock: after, greenReservedG: reserved, applied: true, ...(warnings.length ? { warnings } : {}) };
     tx.create(db.collection(LEDGER).doc(ctx.requestId), { op, beanId, change: planned.change, before, after, actor: ctx.actor, channel: ctx.channel,
       requestId: ctx.requestId, refId: planned.refId || null, kind: planned.kind || null, date: planned.date || null, note: planned.note || "",
       ...(planned.ledger || {}), createdAt: at });
@@ -333,7 +378,7 @@ async function transfer(db, input, { requestId, actor, channel, now = Date.now()
 // receive: adds to a counted balance (a bean never counted must be counted first: its true balance is unknown).
 // count: sets the balance to what was weighed; the difference is recorded.
 // count: today's weight (record today's roasts first). Roasts dated before today take nothing off green afterwards.
-async function green(db, input, { requestId, actor, channel, now = Date.now() } = {}) {
+async function green(db, input, { requestId, actor, channel, now = Date.now(), confirmDuplicate = false } = {}) {
   const ctx = context({ requestId, actor, channel });
   const beanId = validBean(input.beanId);
   if (!["receive", "count"].includes(input.kind)) fail("INVALID_GREEN_KIND");
@@ -343,9 +388,14 @@ async function green(db, input, { requestId, actor, channel, now = Date.now() } 
   if (input.kind === "count" && input.date !== undefined && input.date !== "" && input.date !== jstDay(now)) fail("COUNT_DATE_TODAY_ONLY");
   const countDate = input.kind === "count" ? jstDay(now) : null;
   const digest = digestOf({ beanId, kind: input.kind, g, note, countDate });
-  return runOp(db, { op: "green", ctx, digest, beanId, now }, ({ before }) => {
+  // The same arrival (bean, weight) entered twice within 7 days is taken as a double entry unless the CEO confirms it.
+  const keyRef = input.kind === "receive" ? dupRef(db, ["green_receive", beanId, g]) : null;
+  return runOp(db, { op: "green", ctx, digest, beanId, now, extraReads: async (tx) => ({ key: keyRef ? await tx.get(keyRef) : null }) }, ({ before, extra }) => {
     if (input.kind === "receive" && before.greenG === null) fail("GREEN_COUNT_FIRST", 409);
+    const recent = extra.key?.exists ? (extra.key.data()?.times || []).filter((t) => Number.isFinite(t) && now - t < RECEIVE_DUP_WINDOW_MS) : [];
+    if (keyRef && recent.length && !confirmDuplicate) fail("DUPLICATE_SUSPECTED", 409, { recorded: recent.length });
     return {
+      writes: keyRef ? (tx, at) => tx.set(keyRef, { times: [...recent, now].slice(-MAX_BATCH), at }) : undefined,
       // A count sets the balance (a bean never counted starts here): afterPatch, the change records the difference.
       change: input.kind === "receive" ? { greenG: g } : { greenG: before.greenG === null ? 0 : g - before.greenG },
       kind: `green_${input.kind}`, note, date: jstDay(now), ledger: { grams: g },
@@ -389,11 +439,125 @@ async function pack(db, input, { requestId, actor, channel, now = Date.now(), ca
   });
 }
 
+// ---- 受注後焙煎（未焙煎の袋を販売し、ご注文後に焙煎） ---------------------------------------------------------------------
+// The CEO offers bags of a bean that is not roasted yet. They are sold like any bag (inventory/{sku}.ready: checkout,
+// purchase limits, holds, refunds and 定期便 unchanged), while roastToOrder/{sku}.open counts them as unroasted, so nothing
+// ever calls them roasted, and green beans for them stay set aside: no roast for the shop, transfer or pack may use those
+// (GREEN_RESERVED_FOR_ORDERS). The green count must be known (棚卸し) and must cover every unroasted bag at greenPerBagG.
+// The customer is told on the store page that the beans are roasted after the order and shipped within 3 working days
+// (the shop's promise for every order, docs/order-shipping.md).
+async function offerRoastToOrder(db, input, { requestId, actor, channel, now = Date.now(), catalog = CATALOG } = {}) {
+  const ctx = context({ requestId, actor, channel });
+  const beanId = validBean(input.beanId);
+  const target = packable(beanId, input.sku, catalog) || fail("NOT_PACKABLE", 400);
+  const bags = input.bags;
+  if (!Number.isSafeInteger(bags) || bags < 1 || bags > MAX_PACK_BAGS) fail("INVALID_BAGS");
+  const perBag = input.greenPerBagG === undefined || input.greenPerBagG === null ? DEFAULT_GREEN_PER_BAG_G : input.greenPerBagG;
+  if (!Number.isSafeInteger(perBag) || perBag < GREEN_PER_BAG_RANGE.min || perBag > GREEN_PER_BAG_RANGE.max) fail("INVALID_GREEN_PER_BAG");
+  const invRef = db.collection("inventory").doc(target.sku);
+  const adjRef = db.collection(ADJUSTMENTS).doc(ctx.requestId);
+  const digest = digestOf({ beanId, sku: target.sku, bags, perBag });
+  return runOp(db, { op: "rto_offer", ctx, digest, beanId, now, catalog, extraReads: async (tx) => ({ inv: await tx.get(invRef), adj: await tx.get(adjRef) }) }, ({ before, extra, rto }) => {
+    if (extra.adj.exists) fail("REQUEST_ID_CONFLICT", 409);
+    if (before.greenG === null) fail("GREEN_COUNT_FIRST", 409);
+    const current = rto.find((r) => r.sku === target.sku);
+    // One setting per product while bags are open (the reservation would otherwise change under orders already taken).
+    if (current.open > 0 && current.greenPerBagG !== perBag) fail("GREEN_PER_BAG_LOCKED", 409, { greenPerBagG: current.greenPerBagG });
+    const reserved = greenReserved(rto.map((r) => (r.sku === target.sku ? { ...r, open: r.open + bags, greenPerBagG: perBag } : r)), before.onlineG);
+    if (before.greenG < reserved) fail("INSUFFICIENT_GREEN_STOCK", 409, { available: before.greenG, needed: reserved, maxBags: Math.floor(before.greenG / perBag) - current.open });
+    const controlled = Boolean(catalog[target.sku].saleControl);
+    if (!extra.inv.exists && !controlled) fail("NO_STOCK_RECORD", 409);
+    const d = extra.inv.exists ? extra.inv.data() || {} : { ready: 0, held: 0, sold: 0 };
+    if (![d.ready, d.held, d.sold].every((n) => Number.isSafeInteger(n) && n >= 0) || d.held > d.ready) fail("INVALID_INVENTORY_STATE", 409);
+    const bagsBefore = { ready: d.ready, held: d.held, sold: d.sold };
+    const bagsAfter = { ...bagsBefore, ready: bagsBefore.ready + bags };
+    return {
+      change: {}, kind: "rto_offer", date: jstDay(now), rtoPatch: { [target.sku]: { open: current.open + bags, greenPerBagG: perBag } },
+      ledger: { sku: target.sku, bags, greenPerBagG: perBag, bagsBefore, bagsAfter, rtoOpenBefore: current.open, rtoOpenAfter: current.open + bags },
+      writes: (tx, at) => {
+        if (extra.inv.exists) tx.update(invRef, { ready: bagsAfter.ready });
+        else tx.create(invRef, { ...bagsAfter, createdAt: at, createdBy: "bean-stock:roast-to-order" });
+        tx.create(adjRef, { sku: target.sku, action: "stock_in", quantity: bags, actor: ctx.actor, requestId: ctx.requestId, before: bagsBefore, after: bagsAfter,
+          remaining: bagsAfter.ready - bagsAfter.held, channel: "shop-admin-roast-to-order", roastToOrder: true, beanId, createdAt: at });
+      },
+      result: { sku: target.sku, bags, greenPerBagG: perBag, unroastedBags: current.open + bags, remainingBags: bagsAfter.ready - bagsAfter.held },
+    };
+  });
+}
+
+// 注文分の袋詰め: bags roasted (onlineG) and packed for orders already taken or still offered. The bags on sale do not
+// change (they were already counted when offered); onlineG − bags × 100 g and the unroasted count − bags.
+async function packRoastToOrder(db, input, { requestId, actor, channel, now = Date.now(), catalog = CATALOG } = {}) {
+  const ctx = context({ requestId, actor, channel });
+  const beanId = validBean(input.beanId);
+  const target = packable(beanId, input.sku, catalog) || fail("NOT_PACKABLE", 400);
+  const bags = input.bags;
+  if (!Number.isSafeInteger(bags) || bags < 1 || bags > MAX_PACK_BAGS) fail("INVALID_BAGS");
+  const g = bags * target.contentG;
+  const digest = digestOf({ beanId, sku: target.sku, bags });
+  return runOp(db, { op: "rto_pack", ctx, digest, beanId, now, catalog }, ({ rto }) => {
+    const current = rto.find((r) => r.sku === target.sku);
+    if (current.open < bags) fail("MORE_THAN_UNROASTED", 409, { unroastedBags: current.open });
+    return {
+      change: { onlineG: -g }, kind: "rto_pack", date: jstDay(now), rtoPatch: { [target.sku]: { open: current.open - bags } },
+      ledger: { sku: target.sku, bags, grams: g, rtoOpenBefore: current.open, rtoOpenAfter: current.open - bags },
+      result: { sku: target.sku, bags, grams: g, unroastedBags: current.open - bags },
+    };
+  });
+}
+
+// 受注後焙煎の枠を減らす: unsold unroasted bags taken off sale (ready − bags, never below what checkouts and 定期便 hold).
+async function withdrawRoastToOrder(db, input, { requestId, actor, channel, now = Date.now(), catalog = CATALOG } = {}) {
+  const ctx = context({ requestId, actor, channel });
+  const beanId = validBean(input.beanId);
+  const target = packable(beanId, input.sku, catalog) || fail("NOT_PACKABLE", 400);
+  const bags = input.bags;
+  if (!Number.isSafeInteger(bags) || bags < 1 || bags > MAX_PACK_BAGS) fail("INVALID_BAGS");
+  const invRef = db.collection("inventory").doc(target.sku);
+  const adjRef = db.collection(ADJUSTMENTS).doc(ctx.requestId);
+  const digest = digestOf({ beanId, sku: target.sku, bags, withdraw: true });
+  return runOp(db, { op: "rto_withdraw", ctx, digest, beanId, now, catalog, extraReads: async (tx) => ({ inv: await tx.get(invRef), adj: await tx.get(adjRef) }) }, ({ extra, rto }) => {
+    if (extra.adj.exists) fail("REQUEST_ID_CONFLICT", 409);
+    const current = rto.find((r) => r.sku === target.sku);
+    if (!extra.inv.exists) fail("NO_STOCK_RECORD", 409);
+    const d = extra.inv.data() || {};
+    if (![d.ready, d.held, d.sold].every((n) => Number.isSafeInteger(n) && n >= 0) || d.held > d.ready) fail("INVALID_INVENTORY_STATE", 409);
+    const free = d.ready - d.held;
+    if (current.open < bags || free < bags) fail("MORE_THAN_UNSOLD", 409, { unroastedBags: current.open, freeBags: free });
+    const bagsBefore = { ready: d.ready, held: d.held, sold: d.sold };
+    const bagsAfter = { ...bagsBefore, ready: d.ready - bags };
+    return {
+      change: {}, kind: "rto_withdraw", date: jstDay(now), rtoPatch: { [target.sku]: { open: current.open - bags } },
+      ledger: { sku: target.sku, bags, bagsBefore, bagsAfter, rtoOpenBefore: current.open, rtoOpenAfter: current.open - bags },
+      writes: (tx, at) => {
+        tx.update(invRef, { ready: bagsAfter.ready });
+        tx.create(adjRef, { sku: target.sku, action: "stock_out", quantity: bags, actor: ctx.actor, requestId: ctx.requestId, before: bagsBefore, after: bagsAfter,
+          remaining: bagsAfter.ready - bagsAfter.held, channel: "shop-admin-roast-to-order", roastToOrder: true, beanId, createdAt: at });
+      },
+      result: { sku: target.sku, bags, unroastedBags: current.open - bags, remainingBags: bagsAfter.ready - bagsAfter.held },
+    };
+  });
+}
+
+// The unroasted bags of every product (受注後焙煎), for the store page, the admin page and Factory.
+async function roastToOrder(db, { skus = null, catalog = CATALOG } = {}) {
+  const all = BEAN_IDS.flatMap((id) => BEANS[id].packSkus.map((sku) => ({ sku, beanId: id })));
+  const list = skus ? all.filter((r) => skus.includes(r.sku)) : all;
+  const snaps = await Promise.all(list.map((r) => rtoRef(db, r.sku).get()));
+  return Object.fromEntries(list.map((r, i) => [r.sku, { beanId: r.beanId, ...rtoOf(snaps[i], r.sku, catalog) }]));
+}
+
 // ---- 照会 ------------------------------------------------------------------------------------------------------
 async function beansOverview(db, { catalog = CATALOG } = {}) {
   const snaps = await Promise.all(BEAN_IDS.map((id) => stockRef(db, id).get()));
-  return BEAN_IDS.map((id, i) => ({ beanId: id, name: BEANS[id].name, skus: BEANS[id].skus,
-    packSkus: BEANS[id].packSkus.filter((sku) => packable(id, sku, catalog)), ...counts(snaps[i]) }));
+  const rto = await roastToOrder(db, { catalog });
+  return BEAN_IDS.map((id, i) => {
+    const c = counts(snaps[i]);
+    const rows = BEANS[id].packSkus.map((sku) => rto[sku]).filter(Boolean);
+    return { beanId: id, name: BEANS[id].name, skus: BEANS[id].skus, packSkus: BEANS[id].packSkus.filter((sku) => packable(id, sku, catalog)), ...c,
+      unroastedBags: Object.fromEntries(rows.filter((r) => r.open > 0).map((r) => [r.sku, r.open])), greenReservedG: greenReserved(rows, c.onlineG),
+      greenPerBagG: Object.fromEntries(rows.map((r) => [r.sku, r.greenPerBagG])) };
+  });
 }
 
 const toMs = (v) => (v?.toMillis ? v.toMillis() : v instanceof Date ? v.getTime() : typeof v === "number" ? v : null);
@@ -419,4 +583,5 @@ async function roasts(db, { limit = 50 } = {}) {
 module.exports = {
   STOCK, ROASTS, LEDGER, OPS, DUP_KEYS, MAX_BATCH, LOSS_RANGE, USAGE_KINDS, POOLS, MAX_GRAMS, DUP_WINDOW_MS, BeanStockError, jstDay, addDays, roastFigures, checkRoast,
   recordRoast, correctRoast, recordUsage, transfer, green, pack, beansOverview, ledger, roasts,
+  RTO, DEFAULT_GREEN_PER_BAG_G, GREEN_PER_BAG_RANGE, greenReserved, offerRoastToOrder, packRoastToOrder, withdrawRoastToOrder, roastToOrder,
 };

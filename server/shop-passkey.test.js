@@ -201,14 +201,15 @@ test("settings: list, delete a passkey (its sessions end), sign out every other 
   assert.equal((await who(db, back, T0 + 9)).kind, "email");
 });
 
-test("review fixes: the owner's link opens on coffee.ryuge.biz; staff links keep SITE_URL", async () => {
+test("every sign-in link opens coffee.ryuge.biz/admin, whatever SITE_URL the customer mails use (2026-12-04)", async () => {
   const sent = [];
   const env = { ...ENV, SITE_URL: "https://ryuge.biz" };
   for (const email of [OWNER, STAFF]) {
     await auth.requestLogin({ db: fakeDb(), config: auth.ownerConfigFrom(env), sendMail: async (m) => sent.push(m), email, linkPath: "/admin", now: T0 });
   }
   assert.match(sent[0].text, /https:\/\/coffee\.ryuge\.biz\/admin#login=/);
-  assert.match(sent[1].text, /https:\/\/ryuge\.biz\/admin#login=/);
+  assert.match(sent[1].text, /https:\/\/coffee\.ryuge\.biz\/admin#login=/);
+  assert.ok(sent.every((m) => !/https:\/\/ryuge\.biz/.test(m.text)), "never the old address");
 });
 
 test("a new passkey is announced to the owner by mail; expired sign-in records are swept as sign-ins happen", async () => {

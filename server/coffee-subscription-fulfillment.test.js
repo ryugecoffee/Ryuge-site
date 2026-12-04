@@ -403,7 +403,7 @@ test("HTTP: staff sign in by a mailed link; every request (the address above all
     assert.equal(mails.length, 1);
     assert.equal(mails[0].to, "shop@example.test");
     const loginToken = /#login=([A-Za-z0-9_-]+)/.exec(mails[0].text)[1];
-    assert.ok(mails[0].text.includes("https://shop.example/admin/subscription-shipping#login="));
+    assert.ok(mails[0].text.includes("https://coffee.ryuge.biz/admin#login="), "the admin page on its own address, not SITE_URL");
     assert.ok(![...db.store.keys()].some((k) => k.includes(loginToken)), "only the hash of the link is stored");
     const session = await (await post("/auth/session", { token: loginToken })).json();
     assert.ok(session.sessionToken);

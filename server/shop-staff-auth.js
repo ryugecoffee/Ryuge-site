@@ -1,6 +1,6 @@
 "use strict";
 
-// Sign-in of the shop's staff for the shipping page (/admin/subscription-shipping), 2026-11-19.
+// Sign-in of the shop's staff for the admin page (/admin; first /admin/subscription-shipping), 2026-11-19.
 // Ryuge-site has no staff accounts (single tasks use one-off tokens), and a shared token kept in a browser can be copied
 // and never expires. Instead, the same pattern as the customers' page (②):
 //  - only addresses listed in SHOP_STAFF_EMAILS may sign in; a link is mailed to that address (15 minutes, once; only its
@@ -37,8 +37,14 @@ const normalize = (email) => String(email || "").trim().toLowerCase();
 function configFrom(env = process.env) {
   const staff = String(env.SHOP_STAFF_EMAILS || "").split(",").map(normalize).filter((e) => EMAIL_RE.test(e));
   return { enabled: env.COFFEE_SUBSCRIPTION_FULFILLMENT_ENABLED === "true" && staff.length > 0, staffKeys: new Set(staff.map(sha)),
-    siteUrl: String(env.SITE_URL || "https://ryuge.biz").replace(/\/+$/, "") };
+    // 2026-12-04: every sign-in link opens the admin page on its own address, coffee.ryuge.biz/admin (where passkeys
+    // live), whatever SITE_URL the customer mails use. ADMIN_SITE_URL only for a test or another shop host.
+    adminUrl: adminUrlFrom(env) };
 }
+const adminUrlFrom = (env) => {
+  const url = String(env.ADMIN_SITE_URL || "https://coffee.ryuge.biz").trim().replace(/\/+$/, "");
+  return /^https:\/\/[a-z0-9.-]+$/.test(url) || /^http:\/\/localhost(:\d+)?$/.test(url) ? url : "https://coffee.ryuge.biz";
+};
 
 // The owner (CEO) and passkeys (2026-12-02), on top of configFrom. The owner must be one of the listed staff: removing the
 // address from SHOP_STAFF_EMAILS still ends everything. Without these fields (configFrom alone) nobody is the owner and
@@ -71,9 +77,9 @@ async function requestLogin({ db, config, sendMail, email, linkPath, now }) {
   if (!(await takeAllowance(db, key, now))) return { sent: false };
   const token = newToken();
   await db.collection(LOGINS).doc(sha(token)).create({ staffKey: key, expiresAt: new Date(now + LOGIN_TTL_MS), usedAt: null, createdAt: new Date(now) });
-  await sendMail({ to: address, subject: "【龍華珈琲】定期便 発送管理のログインリンク",
-    // The owner's link opens on the passkey host (coffee.ryuge.biz), so that a passkey can be registered right after it.
-    text: ["定期便 発送管理ページへのログインリンクです。", "", `${config.ownerKey && key === config.ownerKey && config.passkey?.rpId ? `https://${config.passkey.rpId}` : config.siteUrl}${linkPath}#login=${token}`, "",
+  await sendMail({ to: address, subject: "【龍華珈琲】管理画面のログインリンク",
+    // One address for everyone: coffee.ryuge.biz/admin, the passkey host, so the CEO can add a passkey right after it.
+    text: ["管理画面へのログインリンクです。", "", `${config.adminUrl}${linkPath}#login=${token}`, "",
       "有効期限は15分で、1回だけ使えます。ログイン後は2時間有効です。", "お心当たりがない場合は、このメールを破棄してください。"].join("\n") });
   return { sent: true };
 }

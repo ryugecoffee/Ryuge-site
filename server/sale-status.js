@@ -20,7 +20,8 @@ const LOG_COLLECTION = "productSaleStatusLog";
 const ADJUSTMENTS = "inventoryAdjustments"; // the same audit trail as server/inventory-adjustments.js (read by Factory)
 const SKU_RE = /^[a-z0-9-]{1,90}$/;
 const REQUEST_RE = /^[a-zA-Z0-9_-]{12,100}$/;
-const ACTOR_RE = /^shop-staff:[a-f0-9]{6,64}$/;
+// shop-staff: the admin page; factory-chatgpt: the CEO through Factory (server/bean-ops.js beans.record, 2026-12-04).
+const ACTOR_RE = /^(shop-staff:[a-f0-9]{6,64}|factory-chatgpt:[0-9a-f-]{36})$/;
 const MAX_STOCK_IN = 200;
 
 class SaleStatusError extends Error {

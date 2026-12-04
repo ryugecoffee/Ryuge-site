@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import OrderShippingPanel from "../components/OrderShippingPanel";
-import ProductSalesPanel from "../components/ProductSalesPanel";
-import { GreenPanel, LedgerPanel, OnlinePanel, OverviewPanel, RoastPanel, StorePanel } from "../components/admin/BeanPanels";
+import ProductBoard from "../components/admin/ProductBoard";
+import { LedgerPanel, RoastPanel } from "../components/admin/BeanPanels";
 import { useBeanOverview } from "../lib/beanAdmin";
 import SecurityPanel, { PasskeySignIn } from "../components/admin/SecurityPanel";
 import { authApi } from "../lib/shopAdmin";
@@ -305,24 +305,19 @@ function EmailCancel({ onSignedOut }) {
 
 const FILTERS = { todo: "対応が必要", all: "すべて", shipped: "発送済み" };
 
-// 管理画面 (2026-12-02): the shop's daily work in one place. The tab is kept in the address (?tab=…); the earlier
-// ?tab=products opens 商品・オンライン, where the sale status panel now lives.
-const TABS = { overview: "概要", green: "生豆在庫", roasts: "焙煎記録", store: "店舗用在庫", online: "商品・オンライン", orders: "通常注文", subscriptions: "定期便",
-  ledger: "在庫履歴", security: "認証・設定" };
-const BEAN_TABS = ["overview", "green", "roasts", "store", "online", "ledger"];
+// 管理画面 (2026-12-04): 商品 (every product as a card; the work on one opens beside it), 注文, 定期便, 焙煎記録, 履歴, 設定.
+// The tab is kept in the address (?tab=…); the earlier tabs (products, overview, green, store, online) open 商品.
+const TABS = { products: "商品", orders: "注文", subscriptions: "定期便", roasts: "焙煎記録", ledger: "履歴", security: "設定" };
+const OLD_TABS = { overview: "products", green: "products", store: "products", online: "products" };
 
-// The bean tabs share one load of the overview (grams and bags).
-function BeanTabs({ tab, owner, onSignedOut, onOpen }) {
+// 焙煎記録 and 履歴 share one load of the bean overview (grams and bags).
+function BeanTabs({ tab, owner, onSignedOut }) {
   const { data, message, load } = useBeanOverview(onSignedOut);
   const props = { data, owner, reload: load, onSignedOut };
   return (<>
     {message && <p className="subm-alert" role="alert">{message}</p>}
     {!data && !message && <p className="subm-text">読み込み中…</p>}
-    {tab === "overview" && <OverviewPanel {...props} onOpen={onOpen} />}
-    {tab === "green" && <GreenPanel {...props} />}
     {tab === "roasts" && <RoastPanel {...props} />}
-    {tab === "store" && <StorePanel {...props} />}
-    {tab === "online" && <><OnlinePanel {...props} /><ProductSalesPanel onSignedOut={onSignedOut} /></>}
     {tab === "ledger" && <LedgerPanel {...props} />}
   </>);
 }
@@ -332,8 +327,8 @@ export default function SubscriptionShippingAdminPage() {
   // 通常注文 and 珈琲の定期便 on one page (the tab is kept in the address: ?tab=subscriptions).
   const [tab, setTab] = useState(() => {
     const asked = new URLSearchParams(window.location.search).get("tab");
-    if (asked === "products") return "online";
-    return Object.prototype.hasOwnProperty.call(TABS, asked) ? asked : "overview";
+    const tab = OLD_TABS[asked] || asked;
+    return Object.prototype.hasOwnProperty.call(TABS, tab) ? tab : "products";
   });
   const chooseTab = (k) => {
     setTab(k);
@@ -406,8 +401,8 @@ export default function SubscriptionShippingAdminPage() {
   if (!signedIn) {
     return (
       <div className="legal-page-shell">
-        <main className="legal-main">
-          <div className="legal-document subm ship-admin">
+        <main className="adm-main">
+          <div className="subm ship-admin adm adm-signin">
             <h1>管理画面</h1>
             <SignIn message={message} onSignedIn={() => { setMessage(""); setSignedIn(true); }} />
           </div>
@@ -418,16 +413,16 @@ export default function SubscriptionShippingAdminPage() {
   const shown = (work?.deliveries || []).filter((d) => filter === "all" || (filter === "shipped" ? d.status === "shipped" : d.status !== "shipped"));
   return (
     <div className="legal-page-shell">
-    <main className="legal-main">
-    <div className="legal-document subm ship-admin adm">
+    <main className="adm-main">
+    <div className="subm ship-admin adm">
       <div className="adm-top">
-        <h1>管理画面</h1>
-        <button className="subm-secondary" type="button" onClick={signOut}>ログアウト</button>
+        <nav className="adm-tabs" role="tablist" aria-label="管理画面のメニュー">
+          {Object.entries(TABS).map(([k, v]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={`adm-tab${tab === k ? " active" : ""}`} onClick={() => chooseTab(k)}>{v}</button>)}
+        </nav>
+        <button className="adm-signout" type="button" onClick={signOut}>ログアウト</button>
       </div>
-      <nav className="adm-tabs" role="tablist" aria-label="管理画面のメニュー">
-        {Object.entries(TABS).map(([k, v]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={`adm-tab${tab === k ? " active" : ""}`} onClick={() => chooseTab(k)}>{v}</button>)}
-      </nav>
-      {BEAN_TABS.includes(tab) && <BeanTabs tab={tab} owner={owner} onSignedOut={signedOut} onOpen={chooseTab} />}
+      {tab === "products" && <ProductBoard owner={owner} onSignedOut={signedOut} onOpen={chooseTab} />}
+      {(tab === "roasts" || tab === "ledger") && <BeanTabs tab={tab} owner={owner} onSignedOut={signedOut} />}
       {tab === "security" && <SecurityPanel onSignedOut={signedOut} />}
       {tab === "orders" && <OrderShippingPanel onSignedOut={signedOut} />}
       {tab === "subscriptions" && (<>

@@ -37,7 +37,7 @@ const notice = require("./shipping-notice");
 const PATH = "/internal/coffee-subscription/fulfillment";
 const OPS = "coffeeSubscriptionFulfillmentOps";
 const LABEL_VIEWS = "coffeeSubscriptionLabelViews";
-const PAGE_PATH = "/admin/subscription-shipping";
+const PAGE_PATH = "/admin"; // 管理画面 (2026-12-04; /admin/shipping and /admin/subscription-shipping still open it)
 const BAGS_PER_DELIVERY = 2;
 // Every delivery (100 g × 2 = 200 g) goes by レターパックライト for now (CEO 2026-11-19; クリックポスト later, once its
 // packing is measured); shipping is in the monthly price. The tracking number is the レターパック one. Each parcel is

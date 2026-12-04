@@ -36,11 +36,12 @@ test("payments, webhooks and customer links do not depend on the host the shop w
   assert.match(read("src", "lib", "paymentEnv.js"), /"https:\/\/ryuge-site\.onrender\.com"/);
   assert.match(read("server", "index.js"), /app\.use\(cors\(\)\);/);
   // Stripe Checkout (定期便) returns, and mails link, to the one configured SITE_URL (ryuge.biz), not the request's host.
-  for (const file of ["coffee-subscription-checkout.js", "shop-staff-auth.js"]) {
-    const s = read("server", file);
-    assert.match(s, /siteUrl: String\(env\.SITE_URL \|\| "https:\/\/ryuge\.biz"\)/, file);
-    assert.doesNotMatch(s, /req\.headers\.(origin|host)|req\.get\("host"\)/, file);
-  }
+  const checkout = read("server", "coffee-subscription-checkout.js");
+  assert.match(checkout, /siteUrl: String\(env\.SITE_URL \|\| "https:\/\/ryuge\.biz"\)/);
+  // 2026-12-04: the admin sign-in links open coffee.ryuge.biz/admin (a fixed address, never the request's host).
+  const staff = read("server", "shop-staff-auth.js");
+  assert.match(staff, /String\(env\.ADMIN_SITE_URL \|\| "https:\/\/coffee\.ryuge\.biz"\)/);
+  for (const s of [checkout, staff]) assert.doesNotMatch(s, /req\.headers\.(origin|host)|req\.get\("host"\)/);
   // The sitemap and robots.txt name coffee.ryuge.biz only; the sitemap lists the store page once (/, not /products).
   const sitemap = read("public", "sitemap.xml");
   assert.doesNotMatch(sitemap, /https:\/\/(www\.)?ryuge\.biz/);

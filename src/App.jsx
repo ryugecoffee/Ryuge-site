@@ -78,6 +78,7 @@ function ShippingBanner({ lang }) {
 
 export default function App() {
   const location = useLocation();
+  const isAdmin = location.pathname === "/admin" || location.pathname.startsWith("/admin/");
 
   const [lang, setLang] = useState(() => {
     const saved = localStorage.getItem("site-lang");
@@ -112,8 +113,8 @@ export default function App() {
   return (
     <>
       <ScrollToTop />
-        <ShippingBanner lang={lang} />
-        <CartExpiryNotice lang={lang} />
+        {!isAdmin && <ShippingBanner lang={lang} />}
+        {!isAdmin && <CartExpiryNotice lang={lang} />}
 
         <Routes>
           <Route element={<SiteLayout lang={lang} setLang={setLang} />}>
@@ -130,13 +131,12 @@ export default function App() {
             {/* 珈琲の定期便 (Japanese only, not linked while sign-ups are paused; noindex) */}
             <Route path="/subscription/apply" element={<SubscriptionApplyPage />} />
             <Route path="/subscription/manage" element={<SubscriptionManagePage />} />
-            {/* 定期便の発送管理（店舗スタッフのメールログインで保護、検索対象外） */}
-            <Route path="/admin/subscription-shipping" element={<SubscriptionShippingAdminPage />} />
-            {/* The same staff page for every order (通常注文 and 定期便); the old address keeps working (sign-in links). */}
-            <Route path="/admin/shipping" element={<SubscriptionShippingAdminPage />} />
-            {/* 管理画面 (2026-12-02): the same page, its short address (passkeys belong to coffee.ryuge.biz). */}
-            <Route path="/admin" element={<SubscriptionShippingAdminPage />} />
           </Route>
+          {/* 管理画面（店舗スタッフのログインで保護、検索対象外）: its own full-width page without the shop's header and
+              banners (2026-12-04). /admin is the address; the earlier ones keep working (sign-in links, bookmarks). */}
+          <Route path="/admin" element={<SubscriptionShippingAdminPage />} />
+          <Route path="/admin/shipping" element={<SubscriptionShippingAdminPage />} />
+          <Route path="/admin/subscription-shipping" element={<SubscriptionShippingAdminPage />} />
 
           <Route path="/checkout" element={<CheckoutPage lang={lang} />} />
           <Route path="/checkout/complete" element={<CheckoutCompletePage />} />

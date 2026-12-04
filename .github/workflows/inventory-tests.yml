@@ -123,13 +123,14 @@ on:
       # 販売中・売り切れ・COMING SOON, and stock moved between products of the same beans (2026-11-30)
       - 'server/sale-status*'
       - 'server/product-transfers.js'
-      - 'src/components/ProductSalesPanel.jsx'
+      - 'src/components/admin/ProductBoard.jsx'
       - 'docs/product-sale-status.md'
       - 'src/lib/saleState.js'
       # 豆の在庫台帳・焙煎記録・店舗使用、パスキー、管理画面 (2026-12-02)
       - 'server/bean-*'
       - 'server/shop-passkey*'
       - 'server/approved-bean-records.js'
+      - 'server/admin-products.js'
       - 'src/components/admin/**'
       - 'src/lib/shopAdmin.js'
       - 'src/lib/beanAdmin.js'
@@ -181,6 +182,7 @@ jobs:
           node --check server/bean-registry.js
           node --check server/shop-passkey.js
           node --check server/approved-bean-records.js
+          node --check server/admin-products.js
       - name: Install site dependencies
         run: npm ci
       - name: Install payment server dependencies
@@ -198,9 +200,9 @@ jobs:
           src/lib/coffeeSubscriptionAccount.js src/lib/coffeeSubscriptionTerms.js src/pages/SubscriptionApplyPage.jsx src/pages/SubscriptionManagePage.jsx
           src/lib/subscriptionShippingAdmin.js src/pages/SubscriptionShippingAdminPage.jsx src/lib/cartExpiry.js src/components/CartExpiryNotice.jsx
           server/featured.js server/featured-stock.js src/productData.js api/coffee-concierge.js
-          server/sale-status.js server/product-transfers.js src/components/ProductSalesPanel.jsx src/lib/saleState.js src/lib/seo.js
+          server/sale-status.js server/product-transfers.js src/components/admin/ProductBoard.jsx src/lib/saleState.js src/lib/seo.js
           src/components/StoreStory.jsx src/lib/siteLinks.js src/lib/storeAccess.js src/pages/AccessSection.jsx src/App.jsx
-          server/bean-stock.js server/bean-ops.js server/bean-report.js server/bean-registry.js server/shop-passkey.js server/approved-bean-records.js
+          server/bean-stock.js server/bean-ops.js server/bean-report.js server/bean-registry.js server/shop-passkey.js server/approved-bean-records.js server/admin-products.js
           src/components/admin src/lib/shopAdmin.js src/lib/beanAdmin.js src/lib/subscriptionShippingAdmin.js
           server/*.test.js
       - name: Build site preview

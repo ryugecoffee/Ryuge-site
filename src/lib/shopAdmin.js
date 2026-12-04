@@ -13,6 +13,16 @@ export const beanApi = {
   green: (body) => request("POST", "/beans/green", body),
   pack: (body) => request("POST", "/beans/pack", body),
   interpret: (text) => request("POST", "/beans/interpret", { text }),
+  // 受注後焙煎 (2026-12-04)
+  rtoOffer: (body) => request("POST", "/beans/rto/offer", body),
+  rtoPack: (body) => request("POST", "/beans/rto/pack", body),
+  rtoWithdraw: (body) => request("POST", "/beans/rto/withdraw", body),
+};
+
+// 管理画面の商品一覧 (server/admin-products.js) and the bag adjustment.
+export const productApi = {
+  list: () => request("GET", "/admin/products"),
+  adjust: (body) => request("POST", "/admin/products/adjust", body),
 };
 
 export const authApi = {
@@ -70,7 +80,8 @@ export function deviceLabel() {
 export const USAGE_TEXT = { brew: "店舗で使用（抽出）", tasting: "試飲", waste: "廃棄" };
 export const POOL_TEXT = { store: "店舗用", online: "オンライン販売用" };
 export const OP_TEXT = { roast: "焙煎", roast_correct: "焙煎の訂正", roast_void: "焙煎の取り消し", brew: "店舗で使用", tasting: "試飲", waste: "廃棄",
-  transfer: "在庫移動", green_receive: "生豆の入荷", green_count: "生豆の棚卸し", pack: "袋詰め（販売在庫へ）" };
+  transfer: "在庫移動", green_receive: "生豆の入荷", green_count: "生豆の棚卸し", pack: "袋詰め（販売在庫へ）",
+  rto_offer: "受注後焙煎で販売", rto_pack: "注文分を袋詰め", rto_withdraw: "受注後焙煎の枠を減らす" };
 export const CHANNEL_TEXT = { "shop-admin": "管理画面", "factory-chatgpt": "ChatGPT（Factory）" };
 export const REASON_TEXT = {
   UNKNOWN_BEAN: "銘柄を特定できません（登録された銘柄名で書いてください）。", AMBIGUOUS_BEAN: "銘柄が複数含まれています。", UNKNOWN_ACTION: "焙煎か、店舗での使用・試飲・廃棄かが分かりません。",
@@ -90,7 +101,13 @@ export const BEAN_ERROR_TEXT = {
   INVALID_BAGS: "袋数は1〜200の整数で入力してください。", NO_STOCK_RECORD: "この商品の在庫記録がありません。", INVALID_INVENTORY_STATE: "在庫の記録が正しくないため登録できません。",
   REASON_REQUIRED: "訂正の理由を入力してください。", ROAST_VOIDED: "取り消し済みの焙煎記録です。", UNKNOWN_ROAST: "焙煎記録が見つかりません。", INVALID_NOTE: "備考は500文字までです。",
   INVALID_POOL: "移動元と移動先を選んでください。", ONLINE_POOL_NOT_ALLOWED: "オンライン販売用からは廃棄だけ記録できます。", REQUEST_ID_CONFLICT: "操作が重なりました。画面を更新してください。",
-  INVALID_USAGE_KIND: "種類を選んでください。", COUNT_DATE_TODAY_ONLY: "棚卸しは今日の重量で登録してください。", INVALID_BATCH: "回数は1〜20で指定してください。",
+  INVALID_USAGE_KIND: "種類を選んでください。",
+  GREEN_RESERVED_FOR_ORDERS: "受注後焙煎で販売中の袋のための生豆が足りなくなるため、できません（注文分を先に焙煎・袋詰めするか、販売枠を減らしてください）。",
+  INVALID_GREEN_PER_BAG: "1袋あたりの生豆は105〜160gで入力してください。", GREEN_PER_BAG_LOCKED: "受注後焙煎の袋が残っている間は、1袋あたりの生豆は変えられません。",
+  MORE_THAN_UNROASTED: "未焙煎の袋の数より多くは袋詰めできません。", MORE_THAN_UNSOLD: "売れていない未焙煎の袋の数より多くは減らせません。",
+  NOT_COUNTED: "在庫を数えていない商品です。", ADJUST_ELSEWHERE: "この商品の在庫は、ロット・移管・おすすめ枠の手順で変更します。", INVALID_REASON: "理由を選んでください。",
+  ROAST_TO_ORDER_OPEN: "受注後焙煎の袋が残っています。「受注後焙煎」から変更してください。", BELOW_HELD: "決済中・定期便で確保中の袋より少なくはできません。",
+  ON_SALE_NEEDS_STOCK: "販売中にするには、先に販売できる袋（焙煎・袋詰め、または受注後焙煎の枠）を登録してください。", NOT_SALE_CONTROLLED: "この商品の販売状態は、ここでは変えられません。", COUNT_DATE_TODAY_ONLY: "棚卸しは今日の重量で登録してください。", INVALID_BATCH: "回数は1〜20で指定してください。",
   // Passkeys.
   REAUTH_REQUIRED: "パスキーの登録は、メールのログインリンクでログインしてから15分以内に行ってください（本人確認のため）。",
   PASSKEY_NOT_VERIFIED: "パスキーを確認できませんでした。もう一度お試しください。", PASSKEY_UNKNOWN: "このパスキーは登録されていません。メールのログインリンクでログインしてください。",

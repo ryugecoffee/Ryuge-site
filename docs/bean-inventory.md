@@ -27,17 +27,20 @@
 
 ## 3. ChatGPT（Factory）からの報告
 
-署名付き Factory API（`/internal/factory/order-refund`、既存の署名・nonce・レート制限）に2つの操作を追加しました。
+署名付き Factory API（`/internal/factory/order-refund`、既存の署名・nonce・レート制限）に3つの操作を追加しました。
 
 | 操作 | 内容 | 必要な設定 |
 | --- | --- | --- |
 | `beans.status` | 銘柄ごとの生豆・店舗用・オンライン用（g）と最近の焙煎。読み取りのみ | `FACTORY_STORE_READ_ENABLED=true`（既存） |
 | `beans.report` | `{ text, requestId, dryRun? }`：日本語の報告を解釈して焙煎・店舗使用・試飲・廃棄を記録 | `FACTORY_BEAN_OPS_ENABLED=true`（新規） |
+| `beans.record` | `{ action, fields, requestId, dryRun? }`：項目を指定した記録（2026-12-04）。`action` は `green_receive`・`green_count`・`roast`・`usage`・`transfer`・`pack`・`rto_offer`・`rto_pack`・`rto_withdraw`・`sale_status` | 同上 |
 
 - 例：`{"op":"beans.report","text":"ジンマを240g焙煎して200gになった。全量店舗用","requestId":"<UUID>"}` → `status: RECORDED`、エチオピア ジンマ、240g→200g、減量40g・16.67%、店舗用200g。
 - **CEO の承認カードは不要**（日常業務）。代わりに：Factory の署名＋1回限りの nonce、専用スイッチ、`requestId` による冪等性（再送は最初の結果）、二重登録の検出、入力の厳格な検証（項目の追加は拒否）、監査（`createdBy: factory-chatgpt:<CEOのID>`、`channel: factory-chatgpt`、報告の原文 `sourceText`）。日付は14日前まで。
 - 自動処理しないもの（`NEEDS_CONFIRMATION` / `REFUSED`、何も書き込みません）：未知・曖昧な銘柄（例「エチオピア」）、重量や用途の不足、焙煎と使用の混在、減量率の異常、在庫不足、二重登録の疑い、オンライン用からの使用、在庫移動・袋詰め・入荷・訂正（管理画面で）。
 - `dryRun: true` は解釈結果だけを返します（書き込みなし）。
+- `beans.record` は管理画面と同じ処理・同じ検証（受注分の生豆の確保、在庫のない販売中の拒否、二重入荷の検出など）を通ります。決まった項目以外は `INVALID_FIELDS`、`requestId` は UUID、拒否は `REFUSED`＋理由コード（書き込みなし）。価格の変更・返金・注文には使えません。
+  例（パナマの販売開始）：`green_count {beanId:"panama-talamancas-geisha", grams:2000}` → `rto_offer {beanId, sku:"enma-panama-talamancas-geisha", bags:15}` → `sale_status {sku, status:"on_sale"}`。
 - 二重登録の疑いで拒否したときは、「2回目」と書けば記録できる旨の `message` を返します。
 - `factory.features` に `beanReport`（true/false）を追加しました。
 - Factory 側（`ryuge-web-factory`）で MCP ツール（例 `ryuge_store_bean_report`）を追加すると、ChatGPT から使えます。ツールは文をそのまま `text` に、会話ごとの UUID を `requestId` に入れて送るだけです。
@@ -54,17 +57,35 @@
 - 認証対象ドメイン（RP ID）は `coffee.ryuge.biz`。`ryuge.biz/admin` ではパスキーは使えず、`coffee.ryuge.biz/admin` へのリンクを表示します。
 - `SHOP_OWNER_EMAIL` を外す・変える、またはアドレスを `SHOP_STAFF_EMAILS` から外すと、パスキーのログインは即座に無効になります。
   ただしパスキーの記録は残るため、同じアドレスを戻すと以前のパスキーも再び使えます。端末を手放した場合は、パスキー自体を削除してください。
-- CEO 宛てのログインリンクは、パスキーを登録できるよう `coffee.ryuge.biz` で開きます（スタッフ宛ては従来どおり `SITE_URL`）。
+- ログインリンクは全員 `https://coffee.ryuge.biz/admin` で開きます（2026-12-04。お客様向けメールの `SITE_URL` とは別。`ADMIN_SITE_URL` はテスト用）。
 - ログイン・登録の一時記録（`shopPasskeyChallenges`）は使用時に削除し、期限切れのもの（使われなかったチャレンジ・メールのログインリンク）はログインのたびに数件ずつ削除します。期限切れのセッションも「認証・設定」を開いたとき・失効のときに削除します。このため Firestore の TTL ポリシーは不要です（設定作業も費用も発生しません。TTL 自体は無料ですが、設定に CEO の GCP 操作が要るため採用していません）。
 
 ## 4.1 本日の焙煎（承認済みの一度だけの記録）
 
 `server/approved-bean-records.js`：2026-12-02 エチオピア ジンマ 240g→200g（減量40g・16.67%）、全量店舗用、オンライン用0g。この PR の承認をもって、デプロイ後に決済サーバーが通常の焙煎記録と同じ処理で1回だけ登録します（固定のリクエストID・二重登録の確認つき。すでに同じ記録があれば登録しません）。登録または見送りの結果は `beanApprovedRecords` に残り、以後のデプロイでは二度と処理しません。販売用の袋には触れません。結果は Render のログ `Approved roasts:` に出ます。
 
-## 5. 管理画面（`/admin`、従来の `/admin/shipping`・`/admin/subscription-shipping` も同じ画面）
+## 5. 管理画面（`https://coffee.ryuge.biz/admin`。従来の `/admin/shipping`・`/admin/subscription-shipping` も同じ画面）
 
-タブ：概要・生豆在庫・焙煎記録・店舗用在庫・商品・オンライン（従来の「商品の販売状態」を含む）・通常注文・定期便・在庫履歴・認証・設定。
-概要では ChatGPT と同じ書き方の報告を「内容を確認」→「この内容で記録」で登録できます。豆の在庫の変更はすべて CEO のみ（サーバーで拒否）、スタッフは閲覧のみです。
+2026-12-04：タブは 商品・注文・定期便・焙煎記録・履歴・設定 の6つ（従来の `?tab=products|overview|green|store|online` は「商品」を開きます）。
+
+- **商品**：オンラインショップの全商品をカードで一覧（Mac の分割画面で横4〜5列、スマートフォンで2列）。カードは商品名・価格・販売状態・販売できる袋・確保・販売済み・生豆。受注後焙煎の袋があれば「受注後焙煎 N」。
+  カードを押すと右側（スマートフォンでは全画面）に詳細と操作：販売状態・受注後焙煎・焙煎・袋詰め・生豆（棚卸し／入荷）・店舗使用・移動・在庫調整、その銘柄の履歴。
+  数字はすべてサーバーの1回の集計（`GET /admin/products`、`server/admin-products.js`）。同じ豆の商品（ペルー、ブラジルのロット）は豆の g を1か所で数え、ロット・おすすめ枠・移管元の袋は在庫調整できません（二重計上を防ぐため）。
+- **在庫調整（袋）**：`POST /admin/products/adjust`（CEO のみ）。理由（数え直し・破損・店頭で販売・サンプル・その他＝メモ必須）つき、±200袋まで、決済中・定期便で確保中の袋より少なくはできません。受注後焙煎の袋がある間は「受注後焙煎」から減らします。監査は `inventoryAdjustments`（`channel: shop-admin-adjust`）。
+- 価格は表示のみです（チェックアウトが請求する価格はコードの `server/catalog.js`。管理画面からは変更できません）。
+- 豆の在庫の変更はすべて CEO のみ（サーバーで拒否）、スタッフは閲覧のみです。
+
+## 5.1 受注後焙煎（未焙煎の豆を、ご注文後に焙煎して販売する）
+
+焙煎していない豆を焙煎済みとして登録せずに販売するための仕組みです（2026-12-04、パナマ・ケニアの販売開始のため）。
+
+1. **生豆の棚卸し**：すでに届いている生豆は「生豆 → 棚卸し（今の重さ）」で登録します（「入荷」で登録すると届いた分が二重になります）。同じ銘柄・同じ重さの入荷が7日以内に続くと `DUPLICATE_SUSPECTED` で止めます。
+2. **受注後焙煎で販売開始**：袋数と1袋あたりの生豆（既定125g＝焙煎後100g＋焙煎の減り。105〜160g）を入れます。販売できる袋（`inventory/{sku}.ready`）が増え、生豆はその分（袋数×125g）が**受注分として確保**されます（`roastToOrder/{sku}.open`）。生豆は棚卸し済みであることが必要（`GREEN_COUNT_FIRST`）、足りなければ `INSUFFICIENT_GREEN_STOCK`（最大袋数を表示）。「続けて販売中にする」で販売状態も1回で変えます。
+3. お店の商品ページに「ご注文をいただいてから焙煎します。ご注文から3営業日以内に発送します。」と表示します（日本語・英語・スペイン語。`/inventory/availability` の `roastToOrder`）。発送の目安は配送ポリシー（原則3営業日以内）と同じです。
+4. **注文が入ったら**：焙煎を記録（受注分はオンライン用へ）→「受注後焙煎 → 焙煎済みにして袋詰め」。オンライン用の g が袋数×100g 減り、未焙煎の袋数が減ります（販売できる袋は注文時にすでに減っているため変わりません）。
+5. **販売をやめる・減らす**：「販売枠を減らす」（売れていない袋だけ。確保中の袋は減らせません）。
+- 受注分として確保された生豆は、ほかの焙煎・移動・袋詰めで使えません（`GREEN_RESERVED_FOR_ORDERS`）。棚卸しで足りないとわかった場合は記録したうえで警告（`GREEN_SHORT_FOR_ORDERS`）します。
+- 決済・購入制限・定期便・送料の処理は変えていません（受注後焙煎の袋も通常の在庫と同じく、決済中は確保、決済完了で販売済み）。
 
 ## 6. 本番の設定（追加の設定は不要）
 
@@ -73,7 +94,8 @@
 | 変数 | 既定（未設定のとき） | 用途 |
 | --- | --- | --- |
 | `SHOP_OWNER_EMAIL` | 店舗の連絡先アドレス（特商法表記と同じ `server/quote.js` の CONTACT_EMAIL）。**`SHOP_STAFF_EMAILS` に含まれる場合だけ** CEO として扱う | パスキーと豆の在庫の変更ができる CEO |
-| `FACTORY_BEAN_OPS_ENABLED` | 有効。`false` で停止（緊急停止用） | ChatGPT からの焙煎・店舗使用の報告（`beans.report`） |
+| `FACTORY_BEAN_OPS_ENABLED` | 有効。`false` で停止（緊急停止用） | ChatGPT からの焙煎・店舗使用の報告（`beans.report`）と記録（`beans.record`） |
+| `ADMIN_SITE_URL` | `https://coffee.ryuge.biz` | ログインリンクの宛先（テスト用） |
 | `PASSKEY_RP_ID` / `PASSKEY_ORIGINS` | `coffee.ryuge.biz` | ステージングで試す場合のみ |
 
 公開後、`POST /internal/coffee-subscription/fulfillment/auth/passkey/login/options` が 404 `PASSKEY_DISABLED` を返す場合は、CEO のアドレスが `SHOP_STAFF_EMAILS` に入っていません（そのときだけ Render で追加が必要）。

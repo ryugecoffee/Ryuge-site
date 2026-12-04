@@ -10,15 +10,17 @@
 | 売り切れ（`sold_out`） | 「売り切れ」（写真・説明・価格は表示） | 不可（在庫があっても販売停止） |
 | COMING SOON（`coming_soon`） | 「近日公開／Coming Soon」（写真・説明・価格は表示。販売開始日は表示しない） | 不可 |
 
-- 管理画面：`https://coffee.ryuge.biz/admin/shipping?tab=products`（発送管理と同じスタッフログイン。`SHOP_STAFF_EMAILS` のアドレスにログインリンクが届きます）。
+- 管理画面：`https://coffee.ryuge.biz/admin` の「商品」→ 商品のカード →「販売状態」（発送管理と同じログイン。CEO はパスキー、スタッフはメールのログインリンク）。
 - 決済サーバーは見積（`/quote`）と決済（`/create-payment-intent`）のたびに状態を読み、販売中以外は `PRODUCT_NOT_AVAILABLE` で拒否します。状態が読めないときは、販売状態管理の商品は販売しません（安全側）。ほかの商品には影響しません。
 - 記録：現在の状態 `productSaleStatus/{sku}`、変更履歴 `productSaleStatusLog/{リクエストID}`（変更前・変更後・担当者・その時の在庫）。同じ操作の二重送信は1回だけ反映されます。
 
 ### COMING SOON から販売開始までの手順
 
-1. 焙煎・袋詰めをする。
-2. 管理画面の「焙煎済みの袋数」に袋数を入れて「焙煎済みの在庫を登録」（`inventory/{sku}` を作成または加算。監査記録 `inventoryAdjustments/{リクエストID}`、Factory の `inventory.status` にも入荷として表示）。
-3. 「販売中にする」。空き在庫が1袋もないと拒否されます（`ON_SALE_NEEDS_STOCK`）。
+2026-12-04 から（旧「焙煎済みの在庫を登録」は廃止。焙煎していない豆を焙煎済みとして登録できてしまうため）：
+
+- **焙煎済みの豆で始める**：「焙煎」を記録（オンライン用の g）→「袋詰め」で販売できる袋に → 「販売状態」で販売中。
+- **未焙煎の豆で始める（受注後焙煎）**：「生豆 → 棚卸し」→「受注後焙煎 → 受注後焙煎で販売開始」（続けて販売中にする）。詳しくは `docs/bean-inventory.md` 5.1。
+- どちらも、空き在庫が1袋もないと販売中にはできません（`ON_SALE_NEEDS_STOCK`）。
 
 販売状態管理の商品は、初期在庫登録（`/internal/inventory/initial-stock`）の対象外です。定期便の豆にも使いません（`subscriptionBean: false`）。
 

@@ -16,6 +16,7 @@ const orders = require("./orders");
 const initialStock = require("./initial-stock");
 const featuredStock = require("./featured-stock");
 const productTransfers = require("./product-transfers");
+const beanStock = require("./bean-stock");
 const saleStatus = require("./sale-status");
 const { orderNotice } = require("./order-notice");
 const refunds = require("./refunds");
@@ -656,7 +657,10 @@ app.get("/inventory/availability", async (req, res) => {
     // 販売中 / 売り切れ / COMING SOON of the products under sale control (server/sale-status.js); the store shows it.
     let saleStatuses = {};
     try { saleStatuses = await saleStatus.publicStatuses(db, ids); } catch { saleStatuses = Object.fromEntries(ids.filter((id) => saleStatus.isControlled(id)).map((id) => [id, "unknown"])); }
-    return res.json({ enabled: true, quantities, saleStatuses });
+    // 受注後焙煎 (server/bean-stock.js): products whose bags on sale are still to be roasted after the order; the store says so.
+    let roastToOrder = [];
+    try { roastToOrder = Object.entries(await beanStock.roastToOrder(db, { skus: ids })).filter(([, r]) => r.open > 0).map(([sku]) => sku); } catch { roastToOrder = []; }
+    return res.json({ enabled: true, quantities, saleStatuses, roastToOrder });
   } catch {
     return res.status(500).json({ error: "INVENTORY_UNAVAILABLE" });
   }
