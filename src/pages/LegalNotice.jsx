@@ -210,7 +210,7 @@ export default function LegalNotice({ lang = "ja" }) {
       <p><strong>{t.address}</strong><br />{t.addressValue}</p>
       <p><strong>{t.phone}</strong><br />090-6312-1717</p>
       <p><strong>{t.email}</strong><br />ryugecoffee@gmail.com</p>
-      <p><strong>{t.url}</strong><br />https://www.ryuge.biz</p>
+      <p><strong>{t.url}</strong><br />https://coffee.ryuge.biz</p>
 
       <p><strong>{t.product}</strong><br />{t.productValue}</p>
 
