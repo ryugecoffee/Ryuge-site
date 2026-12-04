@@ -135,12 +135,14 @@ async function registerRoastedStock(db, { sku, quantity, requestId, actor }, { n
   const recordRef = db.collection(ADJUSTMENTS).doc(requestId);
   // Retried when Firestore aborts it for contention (two presses at once): the request id makes a retry harmless.
   return retryOnContention(() => db.runTransaction(async (tx) => {
-    const [record, snap] = await Promise.all([tx.get(recordRef), tx.get(stockRef(db, sku))]);
+    const [record, snap, rto] = await Promise.all([tx.get(recordRef), tx.get(stockRef(db, sku)), tx.get(db.collection("roastToOrder").doc(sku))]);
     if (record.exists) {
       const previous = record.data() || {};
       if (previous.sku !== sku || previous.action !== "stock_in" || previous.quantity !== quantity || previous.actor !== actor) fail("REQUEST_ID_CONFLICT", 409);
       return { sku, applied: false, remaining: previous.remaining };
     }
+    // While unroasted bags of 受注後焙煎 are on sale, bags are added only through that flow (the green set aside follows).
+    if ((rto.data()?.open || 0) > 0) fail("ROAST_TO_ORDER_OPEN", 409);
     const before = countsOf(snap);
     // A product whose first bags are moved from another (stockFrom, server/product-transfers.js) gets its record only from
     // that move: creating it here first would make the approved move skip and strand the bags on the source.
@@ -222,7 +224,9 @@ function addRoutes(router, { getDb, clock = Date.now, log = console }) {
   };
   router.get("/products", handle(() => adminList(getDb())));
   router.post("/products/status", handle((b, actor) => setStatus(getDb(), { sku: b.sku, status: b.status, requestId: b.requestId, actor }, { now: clock() })));
-  router.post("/products/stock-in", handle((b, actor) => registerRoastedStock(getDb(), { sku: b.sku, quantity: b.quantity, requestId: b.requestId, actor }, { now: clock() })));
+  // 2026-12-04: the CEO only (the admin page adds bags through 袋詰め / 受注後焙煎 of the bean ledger; this stays for API use).
+  router.post("/products/stock-in", (req, res, next) => (req.staff?.owner ? next() : res.status(403).json({ error: "OWNER_ONLY" })),
+    handle((b, actor) => registerRoastedStock(getDb(), { sku: b.sku, quantity: b.quantity, requestId: b.requestId, actor }, { now: clock() })));
 }
 
 module.exports = {

@@ -90,7 +90,7 @@ async function adjustBags(db, { sku, delta, reason, note = "", requestId, actor 
     const [adj, inv, rto] = await Promise.all([tx.get(adjRef), tx.get(invRef), tx.get(rtoRef)]);
     if (adj.exists) {
       const d = adj.data() || {};
-      if (d.sku !== sku || d.delta !== delta || d.actor !== actor) refuse("REQUEST_ID_CONFLICT", 409);
+      if (d.sku !== sku || d.delta !== delta || d.actor !== actor || d.reason !== reason || d.note !== note.trim()) refuse("REQUEST_ID_CONFLICT", 409);
       return { sku, applied: false, remaining: d.remaining };
     }
     if ((rto.data()?.open || 0) > 0) refuse("ROAST_TO_ORDER_OPEN", 409);

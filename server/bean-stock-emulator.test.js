@@ -281,6 +281,22 @@ test("roast to order: offered against counted green only, 15 bags at 125 g set 1
   assert.deepEqual(audit.map((a) => [a.action, a.quantity, a.roastToOrder, a.channel]), [["stock_in", 15, true, "shop-admin-roast-to-order"]]);
 });
 
+test("security review: while bags of 受注後焙煎 are open, no bags are added outside that flow; a reused adjust id with another reason is refused", { skip }, async () => {
+  const saleStatus = require("./sale-status");
+  const before = await inv(PANAMA.sku);
+  await assert.rejects(saleStatus.registerRoastedStock(db, { sku: PANAMA.sku, quantity: 20, requestId: rid(), actor: ACTOR }, { now: NOW }), /ROAST_TO_ORDER_OPEN/);
+  const products = require("./admin-products");
+  await assert.rejects(products.adjustBags(db, { sku: PANAMA.sku, delta: 5, reason: "count", requestId: rid(), actor: ACTOR }, { now: NOW }), /ROAST_TO_ORDER_OPEN/);
+  assert.deepEqual(await inv(PANAMA.sku), before);
+  // A product without open bags: applied once; the same id with another reason is a conflict, not "already applied".
+  await db.collection("inventory").doc("enma-jimma").set({ ready: 0, held: 0, sold: 0 });
+  const id = rid();
+  await products.adjustBags(db, { sku: "enma-jimma", delta: 3, reason: "count", requestId: id, actor: ACTOR }, { now: NOW });
+  assert.equal((await products.adjustBags(db, { sku: "enma-jimma", delta: 3, reason: "count", requestId: id, actor: ACTOR }, { now: NOW })).applied, false);
+  await assert.rejects(products.adjustBags(db, { sku: "enma-jimma", delta: 3, reason: "damaged", requestId: id, actor: ACTOR }, { now: NOW }), /REQUEST_ID_CONFLICT/);
+  assert.deepEqual(await inv("enma-jimma"), { ready: 3, held: 0, sold: 0 });
+});
+
 test("roast to order: a roast for the shop that would use the reserved green is refused and writes nothing", { skip }, async () => {
   const before = await stock(PANAMA.beanId);
   await assert.rejects(beans.recordRoast(db, { beanId: PANAMA.beanId, date: "2026-12-02", greenG: 200, roastedG: 168, storeG: 168, onlineG: 0 },

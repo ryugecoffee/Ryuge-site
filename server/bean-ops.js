@@ -6,8 +6,10 @@
 //     beans.report (a report in plain Japanese: 焙煎・店舗使用・試飲・廃棄). beans.report is a routine record and needs no
 //     approval card: the Factory signature, the one-time nonce, its own kill switch FACTORY_BEAN_OPS_ENABLED=false, a request id
 //     (sent again: the first answer), the duplicate check, the parser's refusals and every stock check stand in its place.
-//     It can never touch bags on sale, prices, sale status, orders, payments or 定期便: only beanStock grams, a roast
-//     record and the ledger. Anything unclear (unknown or ambiguous bean, missing weight or allocation, implausible loss,
+//     beans.report never touches bags on sale, prices, sale status, orders, payments or 定期便: only beanStock grams, a roast
+//     record and the ledger. beans.record (2026-12-04, the CEO's daily work from ChatGPT) may also pack bags, offer or
+//     withdraw bags of 受注後焙煎 and set the sale status, through the same checks as the admin page; never prices,
+//     orders, payments or 定期便. Anything unclear (unknown or ambiguous bean, missing weight or allocation, implausible loss,
 //     short stock, a suspected double report) is answered NEEDS_CONFIRMATION / REFUSED and nothing is written.
 const beans = require("./bean-stock");
 const { interpret } = require("./bean-report");

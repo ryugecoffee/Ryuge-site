@@ -584,7 +584,8 @@ export default function ProductsPage({ lang }) {
                         {stockStatus(activeItem) === "comingSoon" && activeItem.comingSoonNotice
                           ? <p className="product-detail-notice">{loc(activeItem.comingSoonNotice, lang)}</p>
                           : activeItem.notice && <p className="product-detail-notice">{loc(activeItem.notice, lang)}</p>}
-                        {stockStatus(activeItem) !== "comingSoon" && roastToOrder.includes(activeItem.id)
+                        {/* 受注後焙煎: said once — a product whose own notice already says it (Panama, Kenya) keeps that one. */}
+                        {stockStatus(activeItem) !== "comingSoon" && roastToOrder.includes(activeItem.id) && !activeItem.notice
                           && <p className="product-detail-notice" data-roast-to-order="true">{loc(ROAST_TO_ORDER_NOTICE, lang)}</p>}
                       </header>
 
