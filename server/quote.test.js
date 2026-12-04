@@ -98,6 +98,26 @@ test("coupons still apply on the server; the browser's prices and categories nev
   assert.equal(quoteOrder([beans("enma-kindiio", 1)], { prefecture: "東京都", couponCode: "NOPE" }).coupon, "");
 });
 
+test("British!!! takes 15% off the goods only; shipping is charged in full (2026-12-04)", () => {
+  const plain = quoteOrder([beans("enma-kindiio", 2)], { prefecture: "東京都" });
+  for (const typed of ["British!!!", "british!!!", " BRITISH!!! ", "ＢＲＩＴＩＳＨ！！！"]) {
+    const q = quoteOrder([beans("enma-kindiio", 2)], { prefecture: "東京都", couponCode: typed });
+    assert.equal(q.coupon, "BRITISH!!!", typed);
+    assert.equal(q.subtotal, plain.subtotal - Math.round(plain.subtotal * 0.15), typed);
+    assert.equal(q.shipping, plain.shipping, `${typed}: shipping is not discounted`);
+    assert.equal(q.total, q.subtotal + q.shipping);
+  }
+  // International: the shipping (after RYUGE's subsidy) is unchanged too.
+  const intl = (couponCode) => quoteOrder([beans("enma-karamo", 2)], { countryCode: "KR", couponCode }, TEST_INTL);
+  const [full, british] = [intl(""), intl("British!!!")];
+  assert.equal(british.shipping, full.shipping);
+  assert.equal(british.subtotal, full.subtotal - Math.round(full.subtotal * 0.15));
+  // Near misses are not the coupon.
+  for (const typed of ["British", "British!!", "BRITISH!!!!"]) {
+    assert.equal(quoteOrder([beans("enma-kindiio", 1)], { prefecture: "東京都", couponCode: typed }).coupon, "", typed);
+  }
+});
+
 test("Japan Post Air Packet table as published (read 2026-11-17); it stops being used at the 2027-02-01 revision", () => {
   assert.equal(japanPostRate("airpacket", 1, 390, REAL.RATE_TABLES), 1020, "Taiwan, 2 bags (390 g): the 400 g step");
   assert.equal(japanPostRate("airpacket", 2, 870, REAL.RATE_TABLES), 1710, "Hong Kong / Singapore, 6 bags (870 g): the 900 g step");

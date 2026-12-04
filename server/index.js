@@ -10,7 +10,7 @@ const nodemailer = require("nodemailer");
 const admin = require("firebase-admin");
 const inventory = require("./inventory");
 const { itemsMetadata, managedItems, lotOf, lotItems } = require("./catalog");
-const { quoteOrder, QuoteError, COUPONS, CONTACT_EMAIL, PROMO_MAX_BAGS } = require("./quote");
+const { quoteOrder, QuoteError, COUPONS, couponKey, CONTACT_EMAIL, PROMO_MAX_BAGS } = require("./quote");
 const { promoKeys } = require("./promo");
 const orders = require("./orders");
 const initialStock = require("./initial-stock");
@@ -971,7 +971,8 @@ app.post("/validate-coupon", (req, res) => {
     return res.status(400).json({ valid: false });
   }
 
-  const coupon = COUPONS[String(couponCode).trim().toUpperCase()];
+  const key = couponKey(couponCode);
+  const coupon = key ? COUPONS[key] : null;
 
   if (!coupon) {
     return res.status(200).json({ valid: false });
