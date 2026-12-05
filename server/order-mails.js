@@ -355,6 +355,9 @@ function createOrderMails({ getDb, getStripe = () => null, sendMail, receiptMess
   orderNotice, log = console, clock = Date.now }) {
   let cutoverAt = null;
   let sweeping = false;
+  // An order paid before this process started and still without a record may have been mailed by the process before
+  // (e.g. an earlier version after a rollback): the sweep lists it for staff, never sends it.
+  const startedAt = clock();
   const db = () => getDb();
   const ready = async () => {
     if (cutoverAt === null) cutoverAt = await cutover(db(), clock());
@@ -454,7 +457,7 @@ function createOrderMails({ getDb, getStripe = () => null, sendMail, receiptMess
         const have = await recordsFor(db(), recent.docs.map((d) => d.id));
         for (const d of recent.docs) {
           if (have[d.id]) continue;
-          const rec = await ensureRecord(db(), d.id, { source: "sweep", now, cutoverAt: Math.max(at, now - SWEEP_SEND_MS) });
+          const rec = await ensureRecord(db(), d.id, { source: "sweep", now, cutoverAt: Math.max(at, now - SWEEP_SEND_MS, startedAt) });
           if (rec) summary.created.push(`${rec.ref}:${rec.admin.status}`);
         }
       }

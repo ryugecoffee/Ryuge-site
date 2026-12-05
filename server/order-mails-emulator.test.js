@@ -326,3 +326,20 @@ test("the report: an order from before this existed without a record reads legac
   assert.equal(d.sent, false);
   assert.ok(h.logs.some((l) => l.includes("Order notice check:") && l.includes(om.refOf(before))));
 });
+
+test("after a restart (or a rollback and redeploy), a paid order without a record from before this process started is listed, never sent", { skip }, async () => {
+  await clear();
+  const first = harness();
+  await first.mails.ready();
+  first.advance(3 * 3600e3);
+  const id = await paidOrder({ at: first.clock.now - 60e3 }); // paid a minute before the new process; no record
+  const second = harness({ now: first.clock.now });
+  await second.mails.sweep({ findMissing: true });
+  assert.equal((await rec(id)).admin.status, "legacy");
+  assert.equal(second.sent.length, 0);
+  // One paid after the start is sent by the same sweep.
+  second.advance(60e3);
+  const later = await paidOrder({ at: second.clock.now });
+  await second.mails.sweep({ findMissing: true });
+  assert.equal((await rec(later)).admin.status, "sent");
+});
