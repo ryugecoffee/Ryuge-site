@@ -184,6 +184,9 @@ async function workList(db, { view = "open" } = {}, { now = Date.now() } = {}) {
   const snaps = await db.collection(ORDERS).orderBy("paidAt", "desc").limit(200).get();
   const all = snaps.docs.map((d) => ({ id: d.id, ...d.data() }));
   const mails = await notice.mailStatus(db, all.filter((o) => stateOf(o) === "shipped").map((o) => `order_${o.id}`));
+  // The order's own notices (the shop's "new order" mail, the customer's receipt; server/order-mails.js). Never stops the list.
+  let notices = {};
+  try { notices = await require("./order-mails").statusFor(db, all.map((o) => o.id)); } catch { notices = {}; }
   const rows = all.map((o) => {
     const paidDay = jstDay(toMs(o.paidAt));
     const state = stateOf(o);
@@ -198,7 +201,7 @@ async function workList(db, { view = "open" } = {}, { now = Date.now() } = {}) {
       status: state, method: f.method || null, trackingNumber: f.trackingNumber || null, holdReason: f.holdReason || null,
       shippedAt: f.shippedAt ? toMs(f.shippedAt) : null, mail: state === "shipped" ? mails[`order_${o.id}`] || null : null,
       aimDay: nextDay(paidDay), shipBy, late: state !== "shipped" && !isEarlier(o) && Boolean(shipBy) && jstDay(now) > shipBy,
-      blockers: blockers(o), warnings: warnings(o),
+      blockers: blockers(o), warnings: warnings(o), notice: notices[o.id] || null,
     };
   });
   const shown = rows.filter((r) => view === "all" || (!r.blockers.includes("EARLIER_ORDER")

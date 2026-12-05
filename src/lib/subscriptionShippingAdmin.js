@@ -67,6 +67,10 @@ export const shippingApi = {
   orderHold: (body) => request("POST", "/orders/hold", body),
   orderResume: (body) => request("POST", "/orders/resume", body),
   orderResendMail: (body) => request("POST", "/orders/resend-mail", body),
+  // Order notices (server/order-mails.js): the shop's mail and the customer's receipt for each order.
+  orderNotices: () => request("GET", "/orders/notices"),
+  orderNoticeResend: (body) => request("POST", "/orders/notices/resend", body),
+  orderNoticeChecked: (body) => request("POST", "/orders/notices/checked", body),
   emailCancelPreview: (body) => request("POST", "/email-cancel/preview", body),
   emailCancel: (body) => request("POST", "/email-cancel", body),
   // 商品の販売状態 (server/sale-status.js), behind the same staff sign-in.
@@ -98,6 +102,11 @@ export const ORDER_METHODS = { domestic: ["letterpack_light", "letterpack_plus",
 // The customer's "shipped" mail (server/shipping-notice.js): sent once per parcel.
 export const MAIL_TEXT = { sent: "発送メール送信済み", sending: "発送メール送信中", failed: "発送メールを送れませんでした", skipped_test: "テスト注文のためメールなし",
   no_email: "メールアドレスがないため送信なし", already: "発送メール処理済み" };
+// Order notices (server/order-mails.js).
+export const NOTICE_TEXT = { pending: "送信待ち", sending: "送信中", sent: "送信済み", failed: "送信失敗（自動で再送します）", gave_up: "再送を終了（要対応）",
+  uncertain: "送信できたか不明（要確認）", legacy: "以前の方式・送信記録なし（要確認）", checked: "確認済み", skipped_test: "テスト注文のため送信なし",
+  no_email: "メールアドレスなし", missing: "記録なし" };
+export const NOTICE_KIND_TEXT = { admin: "店舗への新規注文メール", customer: "お客様への確認メール" };
 export const ORDER_STATUS_TEXT = { new: "新規", preparing: "発送準備中", shipped: "発送済み", held: "保留" };
 export const PAYMENT_TEXT = { paid: "決済済み", partially_refunded: "一部返金あり", refunded: "返金済み" };
 export const ORDER_BLOCKER_TEXT = { EARLIER_ORDER: "この画面より前の注文です（対象外。発送は従来どおり手作業で）", REFUNDED: "返金済みのため発送できません", NOT_PAID: "決済が完了していません", UNKNOWN_ORDER: "注文が見つかりません" };
@@ -141,6 +150,8 @@ export const ERROR_TEXT = {
   ON_SALE_NEEDS_STOCK: "販売中にするには、先に焙煎済みの在庫（空き1袋以上）を登録してください。",
   NOT_SALE_CONTROLLED: "この画面で販売状態を切り替えられない商品です。", INVALID_STATUS: "販売状態を選んでください。",
   INVALID_QUANTITY: "袋数は1〜200の整数で入力してください。", INVALID_INVENTORY_STATE: "在庫の記録が正しくないため登録できません。CEOに確認してください。",
+  MAIL_NOT_RESENDABLE: "このメールは送信待ち・送信済みのため、再送できません。画面を更新してください。", MAIL_NOT_CHECKABLE: "このメールは確認済みにできる状態ではありません。画面を更新してください。",
+  NO_EMAIL: "お客様のメールアドレスがないため送れません。", TEST_ORDER: "テスト注文のため、お客様には送りません。", INVALID_KIND: "メールの種類が正しくありません。",
   REQUEST_IN_PROGRESS: "同じ解約を処理中です。少し待って画面を確認してください。", INVALID_REQUEST_ID: "画面を更新してからもう一度お試しください。",
 };
 export const errorText = (code) => ERROR_TEXT[code] || ERROR_TEXT.FAILED;

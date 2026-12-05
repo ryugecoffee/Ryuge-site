@@ -54,7 +54,7 @@ async function list(db, { view = "open", kind = "all" } = {}, now = Date.now()) 
       rows.push({ kind: "order", id: o.orderId, ref: o.ref, status: o.status, paidAt: o.paidAt, date: o.shipBy, aimDay: o.aimDay,
         items: o.items.map((i) => ({ name: names[i.id] || i.id, quantity: i.quantity })), amount: o.amount, prefecture: o.prefecture,
         countryCode: o.countryCode, method: o.method, trackingNumber: o.trackingNumber, mail: o.mail, paymentStatus: o.paymentStatus,
-        amountRefunded: o.amountRefunded, blockers: o.blockers, warnings: o.warnings, late: o.late, livemode: o.livemode });
+        amountRefunded: o.amountRefunded, blockers: o.blockers, warnings: o.warnings, late: o.late, livemode: o.livemode, notice: o.notice || null });
     }
   }
   if (kind !== "order") {
@@ -69,7 +69,17 @@ async function list(db, { view = "open", kind = "all" } = {}, now = Date.now()) 
   const shown = rows.filter((r) => view === "late" ? r.late : view === "soon" ? !r.late && r.date && r.date <= tomorrow : true)
     .filter((r) => !r.blockers?.includes("EARLIER_ORDER"))
     .sort((a, b) => String(a.date || "9999").localeCompare(String(b.date || "9999")));
-  return { view, kind, today, parcels: shown.slice(0, 100), total: shown.length };
+  // Order notices (server/order-mails.js): the mail account's state and the orders whose notices need a look, so the shop
+  // can see a missed order without the mail account.
+  let notices = null;
+  if (kind !== "subscription") {
+    try {
+      const r = await require("./order-mails").report(db, { now });
+      notices = { mailAccountOk: r.smtp ? r.smtp.ok : null, checkedAt: r.smtp?.checkedAt || null,
+        needsCheck: r.orders.filter((o) => o.problems.length).slice(0, 50).map((o) => ({ ref: o.ref, paidAt: o.paidAt, admin: o.admin.status, customer: o.customer.status, problems: o.problems })) };
+    } catch { notices = null; }
+  }
+  return { view, kind, today, parcels: shown.slice(0, 100), total: shown.length, notices };
 }
 
 // Store orders by product for a period: quantity, revenue (unit price × quantity, as charged per item) and the number of

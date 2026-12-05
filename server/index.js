@@ -73,6 +73,11 @@ app.post("/stripe-inventory-webhook", express.raw({ type: "application/json" }),
       if (INVENTORY_ENABLED && reservationId) await inventory.finish(db, reservationId, object.id, "paid");
       // A resend is told once only (the notice id is the order's).
       if (recorded.recorded || recorded.reason === "DUPLICATE") factoryNotice(() => storeEvents.orderPaid(db, object.id));
+      // The shop's and the customer's mails (server/order-mails.js): recorded now, sent in the background, each once.
+      // Never fails the webhook: the sweep picks up an order whose record could not be written here.
+      if (recorded.recorded || recorded.reason === "DUPLICATE") {
+        await orderMails.onPaid(object.id, { source: "webhook", hints: { shippingMethod: object.metadata?.shippingMethod } }).catch((error) => console.error("Order notice record failed:", object.id.slice(-8), String(error?.message || "").slice(0, 120)));
+      }
     } else if (event.type === "payment_intent.canceled") {
       if (INVENTORY_ENABLED && reservationId) await inventory.finish(db, reservationId, object.id, "released");
     } else if (event.type === "charge.refunded" || event.type === "charge.refund.updated") {
@@ -133,7 +138,7 @@ app.use(coffeeSubscriptionFulfillment.PATH, coffeeSubscriptionFulfillment.create
     await sendFulfillmentNotice(notice);
   },
   onMailFailed: (failure) => factoryNotice(() => storeEvents.mailFailed(db, failure)),
-  sendMail: shopMail }));
+  sendMail: shopMail, orderMails }));
 
 console.log("FIREBASE_PROJECT_ID exists:", !!process.env.FIREBASE_PROJECT_ID);
 console.log("FIREBASE_CLIENT_EMAIL exists:", !!process.env.FIREBASE_CLIENT_EMAIL);
@@ -164,6 +169,14 @@ const transporter = nodemailer.createTransport({
   },
 });
 
+// Order notices (server/order-mails.js, 2026-12-05): started by Stripe's webhook, recorded per mail, retried, never twice.
+const orderMails = require("./order-mails").createOrderMails({
+  getDb: () => db, getStripe: () => stripe, sendMail: shopMail, receiptMessage, verifyMail: () => transporter.verify(),
+  productNames: () => require("./order-fulfillment").productNames(),
+  addressText: async (parts) => (await import("../src/lib/addressFormat.js")).addressText(parts),
+  orderNotice,
+});
+
 transporter.verify((error, success) => {
   if (error) {
     console.error("mail transporter verify error:", error);
@@ -182,6 +195,13 @@ function escapeHtml(str = "") {
 
 // ===== 共通メール送信 =====
 async function sendUnifiedReceiptEmail(type, data) {
+  const message = receiptMessage(type, data);
+  if (!message) return;
+  await transporter.sendMail({ from: `"Ryuge Coffee" <${process.env.EMAIL_USER}>`, ...message });
+}
+
+// The customer's receipt (order or subscription) as a message: { to, subject, html }, or null without an address.
+function receiptMessage(type, data) {
   const {
     email,
     name,
@@ -196,7 +216,7 @@ async function sendUnifiedReceiptEmail(type, data) {
 
   const isInternational = countryCode && countryCode !== "JP";
 
-  if (!email) return;
+  if (!email) return null;
 
   const isSubscription = type === "subscription";
 
@@ -386,12 +406,7 @@ async function sendUnifiedReceiptEmail(type, data) {
 </body>
 </html>`;
 
-  await transporter.sendMail({
-    from: `"Ryuge Coffee" <${process.env.EMAIL_USER}>`,
-    to: email,
-    subject,
-    html,
-  });
+  return { to: email, subject, html };
 }
 
 // ===== 管理者通知メール =====
@@ -529,6 +544,28 @@ if (INVENTORY_ENABLED) {
       if (attempt < 5) setTimeout(() => applyRoasts(attempt + 1), 60 * 1000).unref?.();
     });
   setTimeout(() => applyRoasts(1), 8 * 1000).unref?.();
+}
+// Order notices (server/order-mails.js): the approved resends once, then every 2 minutes the sweep (records for paid orders
+// that have none, due mails sent, retries), every 10 minutes the mail account checked, every hour the orders checked
+// against their notices and the parcels against their ship-by day (a mail to the shop once a day from 9:00 if any).
+{
+  const orderMailStart = async () => {
+    try {
+      await orderMails.ready();
+      console.log("Order notices (approved resends):", JSON.stringify(await orderMails.applyApproved()));
+    } catch (error) {
+      console.error("Order notices (approved resends) failed:", String(error?.message || "").slice(0, 120));
+    }
+    await orderMails.sweep();
+    await orderMails.checkMail().catch((error) => console.error("Mail account check failed:", String(error?.message || "").slice(0, 120)));
+  };
+  setTimeout(orderMailStart, 10 * 1000).unref?.();
+  setInterval(() => { orderMails.sweep().catch(() => {}); }, 2 * 60 * 1000).unref?.();
+  setInterval(() => { orderMails.checkMail().catch((error) => console.error("Mail account check failed:", String(error?.message || "").slice(0, 120))); }, 10 * 60 * 1000).unref?.();
+  const lateOrders = async () => (await require("./factory-store-ops").list(db, { view: "late", kind: "all" })).parcels.map((p) => ({ ref: p.ref, shipBy: p.date }));
+  const hourly = () => orderMails.dailyCheck({ lateOrders }).catch((error) => console.error("Order notice check failed:", String(error?.message || "").slice(0, 120)));
+  setTimeout(hourly, 60 * 1000).unref?.();
+  setInterval(hourly, 60 * 60 * 1000).unref?.();
 }
 // Factory notices: shipping deadlines (due today/tomorrow, or past) and the retry of unsent notices, every 30 minutes.
 if (FACTORY_NOTIFY_ON) setInterval(() => factoryNotice(() => storeEvents.sweep(db)), 30 * 60 * 1000).unref?.();
@@ -846,59 +883,25 @@ const orderRateSweep = setInterval(() => {
 orderRateSweep.unref?.();
 
 // ===== 通常購入完了 =====
+// 2026-12-05: the order mails are no longer sent from here (a closed tab, a lost request or a mail error lost them). The
+// browser only says the payment finished and which language the receipt should be in; server/order-mails.js sends the
+// shop's and the customer's mails once each, started by Stripe's webhook. If the webhook is late, the order is recorded
+// from Stripe here (the same record, server/orders.js; never from what the browser sends, and never stock or payment).
 app.post("/order-complete", orderRateLimit, async (req, res) => {
+  const { paymentIntentId, lang, shippingMethod } = req.body || {};
+  const id = String(paymentIntentId || "");
+  if (!/^pi_[A-Za-z0-9]{8,80}$/.test(id)) return res.status(200).json({ ok: true });
   try {
-    const {
-      items, name, email, postalCode, address, prefecture, line1, line2,
-      countryCode = "JP", countryName,
-      city, stateProvince, phone,
-      couponCode, paymentIntentId, shippingMethod,
-      total, shipping, lang,
-    } = req.body;
-
-    // The address put together once (src/lib/addressFormat.js): 〒 / prefecture + line 1 / building in Japan (each
-    // part once), the earlier one line abroad. Older storefront builds send only `address`.
-    let fullAddress;
-    try {
-      const { addressText } = await import("../src/lib/addressFormat.js");
-      fullAddress = addressText({ countryCode: countryCode || "JP", postalCode, prefecture, city, stateProvince, countryName,
-        ...(typeof line1 === "string" ? { line1, line2: typeof line2 === "string" ? line2 : "" } : { address }) });
-    } catch (error) {
-      // Never lose the mails over the formatting: the earlier one-line form.
-      console.error("order-complete address format:", error.message);
-      fullAddress = countryCode && countryCode !== "JP"
-        ? [address, city, stateProvince, postalCode, countryName || countryCode].filter(Boolean).join(", ")
-        : [postalCode, address].filter(Boolean).join(" ");
+    if (!(await db.collection("orders").doc(id).get()).exists) {
+      const intent = await stripe.paymentIntents.retrieve(id);
+      if (intent?.status === "succeeded") await orders.recordPaidOrder(db, stripe, intent);
     }
-
-    try {
-      await sendUnifiedReceiptEmail("order", {
-        email,
-        name,
-        lang:        lang || "ja",
-        items:       Array.isArray(items) ? items : [],
-        total,
-        shipping,
-        address:     fullAddress,
-        countryCode: countryCode || "JP",
-      });
-    } catch (mailErr) {
-      console.error("order-complete customer mail error:", mailErr);
-    }
-
-    try {
-      // The shop's mail, in the order staff read it (server/order-notice.js); the phone only here, never in a list.
-      const notice = orderNotice({ paymentIntentId, name, email, phone, addressText: fullAddress, items, shipping, total, couponCode, shippingMethod });
-      await transporter.sendMail({ from: `"Ryuge Coffee" <${process.env.EMAIL_USER}>`, to: "ryugecoffee@gmail.com, ryuka2452533@icloud.com", ...notice });
-    } catch (mailErr) {
-      console.error("order-complete admin mail error:", mailErr);
-    }
-
-    return res.status(200).json({ ok: true });
-  } catch (err) {
-    console.error("order-complete error:", err);
-    return res.status(500).json({ error: err.message });
+    await orderMails.onPaid(id, { source: "browser", hints: { lang, shippingMethod } });
+  } catch (error) {
+    // The webhook and the sweep still notify; the customer's page is never held up.
+    console.error("order-complete notice:", id.slice(-8), String(error?.message || "").slice(0, 120));
   }
+  return res.status(200).json({ ok: true });
 });
 
 // ===== サブスク完了 =====
