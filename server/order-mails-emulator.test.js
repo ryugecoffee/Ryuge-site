@@ -181,7 +181,7 @@ test("a mail that may have gone (lost after handing it over, or a restart while 
   h.advance(3 * 86400e3);
   await h.mails.sweep();
   assert.equal((await rec(id)).admin.status, "uncertain");
-  // A send that stopped half way: the server restarted after claiming it.
+  // A send that stopped half way: the server restarted after claiming it (or nodemailer was still trying).
   const id2 = await paidOrder({ at: h.clock.now });
   await db.collection(om.MAILS).doc(id2).set(om.initialRecord(id2, await orderDoc(id2), { source: "webhook", hints: { lang: "ja" }, now: h.clock.now, cutoverAt: 0 }));
   assert.ok(await om.claim(db, id2, "admin", h.clock.now)); // claimed, then the process died
@@ -230,7 +230,7 @@ test("orders paid before this went live are never mailed (legacy); the approved 
   const testOrder = await paidOrder({ at: cut + 1000, livemode: false });
   assert.equal(om.refOf(target), "R-2WTBMRN3");
   h.advance(2 * 60e3);
-  await h.mails.sweep(); // the sweep finds paid orders with no record
+  await h.mails.sweep({ findMissing: true }); // the sweep finds paid orders with no record
   assert.deepEqual([(await rec(earlier)).admin.status, (await rec(target)).admin.status, (await rec(testOrder)).admin.status], ["legacy", "legacy", "skipped_test"]);
   assert.equal(h.sent.length, 0, "no earlier order mailed");
   assert.deepEqual(await h.mails.applyApproved(), [{ ref: "R-2WTBMRN3", applied: true, kinds: ["admin", "customer"] }]);
@@ -285,4 +285,44 @@ test("the hourly check: logs the state; once a day from 9:00 one mail to the sho
   assert.match(digest[0].text, new RegExp(`${om.refOf(id)}.*送信済みか不明`));
   assert.match(digest[0].text, /R-LATE0001（期限 2026-12-04）/);
   assert.doesNotMatch(digest[0].text, /buyer@example\.com|鎌倉/, "order numbers only");
+});
+
+test("the webhook's step failed: the sweep finds the paid order and sends; one paid long ago (e.g. mailed by an earlier version after a rollback) is listed, never sent", { skip }, async () => {
+  await clear();
+  const h = harness();
+  await h.mails.ready();
+  h.advance(3 * 3600e3);
+  const recent = await paidOrder({ at: h.clock.now - 5 * 60e3 });
+  const old = await paidOrder({ at: h.clock.now - 2 * 3600e3 });
+  await h.mails.sweep();
+  assert.equal(h.sent.length, 0, "missing records are looked for every 10 minutes, not every sweep");
+  await h.mails.sweep({ findMissing: true });
+  assert.deepEqual([(await rec(recent)).admin.status, (await rec(old)).admin.status], ["sent", "legacy"]);
+  assert.equal(h.sent.filter((m) => m.to === om.ADMIN_TO).length, 1);
+  assert.match(h.sent[0].text, new RegExp(om.refOf(recent)));
+  // The old one is mailed to the shop in the daily check (it is after the cutover): staff look at Gmail's 送信済み.
+  h.clock.now = Date.parse("2026-12-06T00:30:00Z");
+  await h.mails.dailyCheck();
+  const digest = h.sent.find((m) => String(m.subject).startsWith("【要確認】"));
+  assert.match(digest.text, new RegExp(om.refOf(old)));
+});
+
+test("the report: an order from before this existed without a record reads legacy (not missing); test orders skipped; statusFor agrees", { skip }, async () => {
+  await clear();
+  const h = harness();
+  const cut = await h.mails.ready();
+  const before = await paidOrder({ at: cut - 20 * 86400e3 });
+  const testOrder = await paidOrder({ at: cut - 86400e3, livemode: false });
+  const r = await om.report(db, { now: cut + 3600e3 });
+  const byId = Object.fromEntries(r.orders.map((o) => [o.orderId, o]));
+  assert.deepEqual([byId[before].admin.status, byId[before].customer.status, byId[before].problems], ["legacy", "legacy", ["admin_legacy", "customer_legacy"]]);
+  assert.deepEqual(byId[testOrder].problems, []);
+  const st = await om.statusFor(db, [{ id: before, paidAt: new Date(cut - 20 * 86400e3), livemode: true }, { id: testOrder, paidAt: new Date(cut), livemode: false }]);
+  assert.deepEqual(st[before], { admin: "legacy", customer: "legacy" });
+  assert.deepEqual(st[testOrder], { admin: "skipped_test", customer: "skipped_test" });
+  // The daily check lists it in the log, but does not mail the shop about orders from before.
+  h.clock.now = Date.parse("2026-12-06T00:30:00Z");
+  const d = await h.mails.dailyCheck();
+  assert.equal(d.sent, false);
+  assert.ok(h.logs.some((l) => l.includes("Order notice check:") && l.includes(om.refOf(before))));
 });

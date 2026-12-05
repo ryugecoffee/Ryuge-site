@@ -186,7 +186,7 @@ async function workList(db, { view = "open" } = {}, { now = Date.now() } = {}) {
   const mails = await notice.mailStatus(db, all.filter((o) => stateOf(o) === "shipped").map((o) => `order_${o.id}`));
   // The order's own notices (the shop's "new order" mail, the customer's receipt; server/order-mails.js). Never stops the list.
   let notices = {};
-  try { notices = await require("./order-mails").statusFor(db, all.map((o) => o.id)); } catch { notices = {}; }
+  try { notices = await require("./order-mails").statusFor(db, all.map((o) => ({ id: o.id, paidAt: o.paidAt, livemode: o.livemode === true }))); } catch { notices = {}; }
   const rows = all.map((o) => {
     const paidDay = jstDay(toMs(o.paidAt));
     const state = stateOf(o);

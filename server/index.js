@@ -36,6 +36,16 @@ const INVENTORY_ENABLED = process.env.INVENTORY_ENABLED === "true";
 const INVENTORY_STRIPE_WEBHOOK_SECRET = process.env.STRIPE_INVENTORY_WEBHOOK_SECRET;
 const shopMail = (message) => transporter.sendMail({ from: `"Ryuge Coffee" <${process.env.EMAIL_USER}>`, ...message });
 
+// Order notices (server/order-mails.js, 2026-12-05): started by Stripe's webhook, recorded per mail, retried, never twice.
+// Created here, before any route uses it; the database and the mail account are only read when it runs.
+const orderMails = require("./order-mails").createOrderMails({
+  getDb: () => db, getStripe: () => stripe, sendMail: shopMail, receiptMessage, verifyMail: () => transporter.verify(),
+  productNames: () => require("./order-fulfillment").productNames(),
+  addressText: async (parts) => (await import("../src/lib/addressFormat.js")).addressText(parts),
+  orderNotice,
+});
+
+
 // Notices to Factory (server/store-events.js, server/factory-notify.js): off unless FACTORY_NOTIFY_URL and
 // FACTORY_NOTIFY_HMAC_SECRET are set. Each is kept, then sent, after the shop's own work and never in its way: a notice
 // that fails is logged and retried later; it never fails a payment, a webhook or a shipment.
@@ -167,14 +177,6 @@ const transporter = nodemailer.createTransport({
     user: process.env.EMAIL_USER,
     pass: process.env.EMAIL_PASS,
   },
-});
-
-// Order notices (server/order-mails.js, 2026-12-05): started by Stripe's webhook, recorded per mail, retried, never twice.
-const orderMails = require("./order-mails").createOrderMails({
-  getDb: () => db, getStripe: () => stripe, sendMail: shopMail, receiptMessage, verifyMail: () => transporter.verify(),
-  productNames: () => require("./order-fulfillment").productNames(),
-  addressText: async (parts) => (await import("../src/lib/addressFormat.js")).addressText(parts),
-  orderNotice,
 });
 
 transporter.verify((error, success) => {
@@ -548,6 +550,7 @@ if (INVENTORY_ENABLED) {
 // Order notices (server/order-mails.js): the approved resends once, then every 2 minutes the sweep (records for paid orders
 // that have none, due mails sent, retries), every 10 minutes the mail account checked, every hour the orders checked
 // against their notices and the parcels against their ship-by day (a mail to the shop once a day from 9:00 if any).
+// Every 10th minute the sweep also looks for paid orders of the last 2 days without a record.
 {
   const orderMailStart = async () => {
     try {
@@ -556,11 +559,12 @@ if (INVENTORY_ENABLED) {
     } catch (error) {
       console.error("Order notices (approved resends) failed:", String(error?.message || "").slice(0, 120));
     }
-    await orderMails.sweep();
+    await orderMails.sweep({ findMissing: true });
     await orderMails.checkMail().catch((error) => console.error("Mail account check failed:", String(error?.message || "").slice(0, 120)));
   };
   setTimeout(orderMailStart, 10 * 1000).unref?.();
-  setInterval(() => { orderMails.sweep().catch(() => {}); }, 2 * 60 * 1000).unref?.();
+  let sweeps = 0;
+  setInterval(() => { sweeps += 1; orderMails.sweep({ findMissing: sweeps % 5 === 0 }).catch(() => {}); }, 2 * 60 * 1000).unref?.();
   setInterval(() => { orderMails.checkMail().catch((error) => console.error("Mail account check failed:", String(error?.message || "").slice(0, 120))); }, 10 * 60 * 1000).unref?.();
   const lateOrders = async () => (await require("./factory-store-ops").list(db, { view: "late", kind: "all" })).parcels.map((p) => ({ ref: p.ref, shipBy: p.date }));
   const hourly = () => orderMails.dailyCheck({ lateOrders }).catch((error) => console.error("Order notice check failed:", String(error?.message || "").slice(0, 120)));

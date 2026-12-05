@@ -11,17 +11,24 @@ const om = require("./order-mails");
 test("only an error proving the message was not accepted is retried; anything that may have been delivered is not", () => {
   // Today's failure: Gmail refused the sign-in (nothing was transmitted).
   assert.equal(om.notAccepted({ code: "EAUTH", responseCode: 535, command: "AUTH PLAIN" }), true);
-  assert.equal(om.notAccepted({ code: "ECONNECTION", command: "CONN" }), true);
-  assert.equal(om.notAccepted({ code: "ETIMEDOUT", command: "EHLO" }), true);
-  assert.equal(om.notAccepted({ code: "ESOCKET", command: "RCPT TO" }), true);
+  assert.equal(om.notAccepted({ code: "EDNS", command: "CONN" }), true);
   assert.equal(om.notAccepted({ code: "EENVELOPE" }), true);
   assert.equal(om.notAccepted({ code: "EMESSAGE", responseCode: 552, command: "DATA" }), true, "the server answered with a refusal");
+  assert.equal(om.notAccepted({ code: "EENVELOPE", responseCode: 550, command: "RCPT TO" }), true);
   assert.equal(om.notAccepted({ notSent: true }), true);
-  // Lost after the message was handed over, or unknown: may have gone.
+  // nodemailer marks every socket-level failure "CONN", at any stage (before or after the message was handed over).
+  assert.equal(om.notAccepted({ code: "ECONNECTION", command: "CONN" }), false);
+  assert.equal(om.notAccepted({ code: "ETIMEDOUT", command: "CONN" }), false);
+  assert.equal(om.notAccepted({ code: "ESOCKET", command: "CONN" }), false);
+  assert.equal(om.notAccepted({ code: "ECONNECTION", responseCode: 421, command: "CONN" }), false, "a reply read off a closing socket is not proof");
   assert.equal(om.notAccepted({ code: "ETIMEDOUT", command: "DATA" }), false);
-  assert.equal(om.notAccepted({ code: "ESOCKET", command: "DATA" }), false);
   assert.equal(om.notAccepted(new Error("something else")), false);
   assert.equal(om.notAccepted(null), false);
+});
+
+test("the nodemailer in use still marks socket-level failures CONN (the reason they are never retried)", () => {
+  const src = fs.readFileSync(require.resolve("nodemailer/lib/smtp-connection/index.js"), "utf8");
+  assert.match(src, /this\._onSocketError = error => this\._onError\(error, 'ESOCKET', false, 'CONN'\)/);
 });
 
 test("a new record: live orders pending (the receipt waits briefly for its language), test orders and earlier orders never mailed", () => {

@@ -35,11 +35,15 @@ const ORDER_ID_RE = /^pi_[A-Za-z0-9]{8,80}$/;
 // as gave_up, which the shipping page and the daily check show.
 const BACKOFF_MIN = [1, 5, 15, 30, 60, 120, 240, 480, 720, 720, 720, 720];
 const MAX_ATTEMPTS = BACKOFF_MIN.length;
-const LEASE_MS = 3 * 60 * 1000;
+// Longer than nodemailer's own timeouts for one message, so a slow send is never taken for a stopped one.
+const LEASE_MS = 12 * 60 * 1000;
 // The receipt waits this long for the browser's language hint (the admin mail never waits).
 const CUSTOMER_HINT_WAIT_MS = 40 * 1000;
-// Orders the sweep looks at (paid in the last N days) and the window the report covers.
-const SWEEP_DAYS = 14;
+// Orders the sweep looks at for a missing record (paid in the last 2 days; every 10 minutes) and the window the report
+// covers. A record the sweep creates for an order paid more than SWEEP_SEND_MS ago is "legacy" (staff check it), never
+// sent: such an order may already have been mailed another way (e.g. by an earlier version after a rollback).
+const SWEEP_DAYS = 2;
+const SWEEP_SEND_MS = 30 * 60 * 1000;
 const REPORT_DAYS = 60;
 // An order whose admin mail has not gone this long after payment is listed as 未通知.
 const OVERDUE_MS = 10 * 60 * 1000;
@@ -55,25 +59,27 @@ const APPROVED_RESENDS = Object.freeze([
     evidence: "Render log 2026-12-05T01:59:39Z: both order-complete mails failed at AUTH PLAIN (535 5.7.8 EAUTH), so neither message was transmitted" },
 ]);
 
+// A transaction that lost to another one at the same moment is tried again (Firestore aborts one of them).
+const retrying = (run) => require("./coffee-subscription-records").retryOnContention(run, { attempts: 6, pauseMs: 120 });
 const toMs = (v) => (v && typeof v.toMillis === "function" ? v.toMillis() : v instanceof Date ? v.getTime() : Number(v) || 0);
 const refOf = (id) => `R-${String(id).replace(/^pi_/, "").slice(-8).toUpperCase()}`;
 const isOpen = (rec) => KINDS.some((k) => OPEN.includes(rec?.[k]?.status));
-const cleanError = (error) => String(error?.code || error?.message || "ERROR").replace(/[^A-Za-z0-9_ .:-]/g, "").slice(0, 60);
+// Only the error code is kept or logged (a message may quote an address).
+const cleanError = (error) => (/^[A-Z][A-Z0-9_]{1,40}$/.test(String(error?.code || "")) ? String(error.code) : error?.notSent ? "NOT_PREPARED" : "ERROR");
 
-// Did the SMTP server certainly not take the message? Then a retry cannot duplicate it. Anything else (a connection lost
-// after the message was handed over, an unknown error) may have been delivered: "uncertain", never retried on its own.
-const BEFORE_DATA = /^(CONN|EHLO|HELO|LHLO|STARTTLS|AUTH.*|MAIL FROM.*|RCPT TO.*)$/i;
+// Did the SMTP server certainly not take the message? Then a retry cannot duplicate it. Only these count:
+//  - the sign-in or the configuration failed, or the server's name could not be found (nothing was handed over);
+//  - the server answered with a refusal (a 4xx/5xx reply to a command; nodemailer marks socket-level failures "CONN"
+//    whatever the stage, so those never count as a refusal).
+// A lost connection or a timeout (ECONNECTION, ETIMEDOUT, ESOCKET, ETLS: nodemailer reports them the same way before and
+// after the message was handed over) or anything unknown may have been delivered: "uncertain", never retried on its own.
 function notAccepted(error) {
   if (!error) return false;
   if (error.notSent === true) return true; // the message could not even be put together
   const code = String(error.code || "");
-  if (["EAUTH", "EDNS", "ECONFIG", "EENVELOPE", "ENOAUTH", "EOAUTH2"].includes(code)) return true;
+  if (["EAUTH", "ENOAUTH", "EOAUTH2", "ECONFIG", "EDNS", "EENVELOPE"].includes(code)) return true;
   const response = Number(error.responseCode);
-  if (Number.isFinite(response) && response >= 400) return true; // the server answered with a refusal
-  if (["ECONNECTION", "ETIMEDOUT", "ESOCKET", "ETLS", "EPROTOCOL", "ECONNREFUSED", "ENOTFOUND"].includes(code)) {
-    return BEFORE_DATA.test(String(error.command || "CONN"));
-  }
-  return false;
+  return Number.isFinite(response) && response >= 400 && String(error.command || "CONN") !== "CONN";
 }
 
 // ---- The record ------------------------------------------------------------------------------------------------------
@@ -121,7 +127,7 @@ async function ensureRecord(db, orderId, { source = "webhook", hints = {}, now =
   if (!ORDER_ID_RE.test(String(orderId || ""))) return null;
   const orderRef = db.collection(ORDERS).doc(orderId);
   const ref = db.collection(MAILS).doc(orderId);
-  return db.runTransaction(async (tx) => {
+  return retrying(() => db.runTransaction(async (tx) => {
     const [orderSnap, snap] = await Promise.all([tx.get(orderRef), tx.get(ref)]);
     if (!orderSnap.exists) return null;
     if (snap.exists) {
@@ -138,13 +144,13 @@ async function ensureRecord(db, orderId, { source = "webhook", hints = {}, now =
     const rec = initialRecord(orderId, orderSnap.data(), { source, hints, now, cutoverAt });
     tx.create(ref, rec);
     return rec;
-  });
+  }));
 }
 
 // Claims one mail for sending: only one run at a time, only when it is due. Returns the order and record, or null.
 async function claim(db, orderId, kind, now, { ignoreBackoff = false } = {}) {
   const ref = db.collection(MAILS).doc(orderId);
-  return db.runTransaction(async (tx) => {
+  return retrying(() => db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) return null;
     const rec = snap.data();
@@ -157,13 +163,13 @@ async function claim(db, orderId, kind, now, { ignoreBackoff = false } = {}) {
     tx.update(ref, { [`${kind}.status`]: "sending", [`${kind}.attempts`]: attempts, [`${kind}.leaseUntil`]: new Date(now + LEASE_MS),
       [`${kind}.lastAttemptAt`]: new Date(now), open: true });
     return { rec, order: orderSnap.data(), attempts };
-  });
+  }));
 }
 
 // How the send went, written only while this run still holds the mail.
 async function settle(db, orderId, kind, outcome, now) {
   const ref = db.collection(MAILS).doc(orderId);
-  return db.runTransaction(async (tx) => {
+  return retrying(() => db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists || snap.data()[kind]?.status !== "sending") return false;
     const rec = snap.data();
@@ -177,13 +183,13 @@ async function settle(db, orderId, kind, outcome, now) {
     const next = { ...rec, [kind]: m };
     tx.update(ref, { [kind]: m, open: isOpen(next) });
     return m.status;
-  });
+  }));
 }
 
 // A send that stopped half way (the server restarted while sending): it may have gone, so it is never sent again.
 async function expireLeases(db, rec, now) {
   const ref = db.collection(MAILS).doc(rec.orderId);
-  return db.runTransaction(async (tx) => {
+  return retrying(() => db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) return [];
     const cur = snap.data();
@@ -198,7 +204,7 @@ async function expireLeases(db, rec, now) {
     update.open = isOpen(next);
     tx.update(ref, update);
     return changed;
-  });
+  }));
 }
 
 // ---- Staff actions (the shipping page) -------------------------------------------------------------------------------
@@ -291,12 +297,15 @@ async function report(db, { now = Date.now(), days = REPORT_DAYS } = {}) {
   const snaps = await db.collection(ORDERS).where("paidAt", ">=", new Date(now - days * 86400e3)).orderBy("paidAt", "desc").limit(300).get();
   const orders = snaps.docs.map((d) => ({ id: d.id, ...d.data() }));
   const recs = await recordsFor(db, orders.map((o) => o.id));
-  const health = await db.collection(HEALTH).doc("smtp").get();
+  const [health, cut] = await Promise.all([db.collection(HEALTH).doc("smtp").get(), db.collection(SETTINGS).doc("cutover").get()]);
+  const cutoverAt = cut.exists ? toMs(cut.data().at) : Infinity;
   const rows = orders.map((o) => {
     const rec = recs[o.id] || null;
     const paidAt = toMs(o.paidAt);
-    const admin = rec?.admin?.status || "missing";
-    const customer = rec?.customer?.status || "missing";
+    // No record: an order paid before this existed is "legacy" (nothing known), a later one is "missing" (to be created).
+    const none = o.livemode !== true ? "skipped_test" : paidAt < cutoverAt ? "legacy" : "missing";
+    const admin = rec?.admin?.status || none;
+    const customer = rec?.customer?.status || (none === "legacy" && !String(o.customer?.email || "").trim() ? "no_email" : none);
     const problems = [];
     for (const [kind, status] of [["admin", admin], ["customer", customer]]) {
       if (DONE.includes(status)) continue;
@@ -304,7 +313,7 @@ async function report(db, { now = Date.now(), days = REPORT_DAYS } = {}) {
       else if (status === "missing" || now - paidAt > OVERDUE_MS) problems.push(`${kind}_${status === "missing" ? "missing" : "late"}`);
     }
     return { orderId: o.id, ref: refOf(o.id), paidAt, livemode: o.livemode === true, amount: o.amount, paymentStatus: o.status,
-      shipped: o.fulfillment?.status === "shipped", admin: mailView(rec?.admin) || { status: "missing" }, customer: mailView(rec?.customer) || { status: "missing" }, problems };
+      shipped: o.fulfillment?.status === "shipped", admin: mailView(rec?.admin) || { status: admin }, customer: mailView(rec?.customer) || { status: customer }, problems };
   });
   const h = health.exists ? health.data() : null;
   return {
@@ -319,10 +328,26 @@ async function report(db, { now = Date.now(), days = REPORT_DAYS } = {}) {
   };
 }
 
-// The notice state of the orders a list shows (server/order-fulfillment.js workList).
-async function statusFor(db, ids) {
-  const recs = await recordsFor(db, ids);
-  return Object.fromEntries(ids.map((id) => [id, { admin: recs[id]?.admin?.status || "missing", customer: recs[id]?.customer?.status || "missing" }]));
+// The notice state of the orders a list shows (server/order-fulfillment.js workList): [{ id, paidAt, livemode }] or ids.
+async function statusFor(db, list) {
+  const items = list.map((o) => (typeof o === "string" ? { id: o } : o));
+  const ids = items.map((o) => o.id);
+  const [recs, cut] = await Promise.all([recordsFor(db, ids), db.collection(SETTINGS).doc("cutover").get()]);
+  const cutoverAt = cut.exists ? toMs(cut.data().at) : Infinity;
+  return Object.fromEntries(items.map((o) => {
+    const none = o.livemode === false ? "skipped_test" : o.paidAt !== undefined && toMs(o.paidAt) < cutoverAt ? "legacy" : "missing";
+    return [o.id, { admin: recs[o.id]?.admin?.status || none, customer: recs[o.id]?.customer?.status || none }];
+  }));
+}
+
+// Product titles in a language (src/productData.js); {} if the store data cannot be read.
+async function productTitles(lang) {
+  try {
+    const { PRODUCT_DATA } = await import("../src/productData.js");
+    return Object.fromEntries(Object.values(PRODUCT_DATA).flat().filter((p) => p && p.id && p.title?.[lang]).map((p) => [p.id, p.title[lang]]));
+  } catch {
+    return {};
+  }
 }
 
 // ---- The sender (needs the mail account and the mail texts from server/index.js) ------------------------------------
@@ -338,7 +363,14 @@ function createOrderMails({ getDb, getStripe = () => null, sendMail, receiptMess
 
   async function messageFor(kind, orderId, order, hints) {
     const names = await productNames();
-    const items = (order.items || []).map((i) => ({ id: i.id, title: names[i.id] || i.id, name: names[i.id] || i.id, quantity: i.quantity, price: i.unitPrice }));
+    const country0 = String(order.countryCode || order.customer?.address?.country || "JP").toUpperCase();
+    const lang = hints?.lang || (country0 === "JP" ? "ja" : "en");
+    // The receipt names the products in its language (as the storefront's cart did); the shop's mail in Japanese.
+    const local = kind === "customer" && lang !== "ja" ? await productTitles(lang) : {};
+    const items = (order.items || []).map((i) => {
+      const title = local[i.id] || names[i.id] || i.id;
+      return { id: i.id, title, name: title, quantity: i.quantity, price: i.unitPrice };
+    });
     const c = order.customer || {};
     const a = c.address || {};
     const country = String(order.countryCode || a.country || "JP").toUpperCase();
@@ -356,7 +388,6 @@ function createOrderMails({ getDb, getStripe = () => null, sendMail, receiptMess
         items, shipping: order.shipping, total: order.amount, couponCode: order.couponCode, shippingMethod: method });
       return { to: ADMIN_TO, ...notice, ...(order.livemode === true ? {} : { subject: `【テスト】${notice.subject}` }) };
     }
-    const lang = hints?.lang || (country === "JP" ? "ja" : "en");
     return receiptMessage("order", { email: String(c.email || "").trim(), name: c.name, lang, items, total: order.amount, shipping: order.shipping,
       address, countryCode: country });
   }
@@ -408,20 +439,24 @@ function createOrderMails({ getDb, getStripe = () => null, sendMail, receiptMess
     return rec;
   }
 
-  // Every 2 minutes: records for paid orders that have none, due mails sent, stopped sends made "uncertain".
-  async function sweep({ ignoreBackoff = false } = {}) {
+  // Every 2 minutes: due mails sent, stopped sends made "uncertain". With findMissing (every 10 minutes and at start):
+  // also a record for each paid order of the last 2 days that has none (the webhook's step failed). One paid more than
+  // SWEEP_SEND_MS ago gets a "legacy" record (listed for staff, never sent): it may have been mailed another way.
+  async function sweep({ ignoreBackoff = false, findMissing = false } = {}) {
     if (sweeping) return { skipped: true };
     sweeping = true;
     const summary = { created: [], processed: 0, uncertain: [] };
     try {
       const now = clock();
       const at = await ready();
-      const recent = await db().collection(ORDERS).where("paidAt", ">=", new Date(now - SWEEP_DAYS * 86400e3)).orderBy("paidAt", "desc").limit(300).get();
-      const have = await recordsFor(db(), recent.docs.map((d) => d.id));
-      for (const d of recent.docs) {
-        if (have[d.id]) continue;
-        const rec = await ensureRecord(db(), d.id, { source: "sweep", now, cutoverAt: at });
-        if (rec) summary.created.push(`${rec.ref}:${rec.admin.status}`);
+      if (findMissing) {
+        const recent = await db().collection(ORDERS).where("paidAt", ">=", new Date(now - SWEEP_DAYS * 86400e3)).orderBy("paidAt", "desc").limit(100).get();
+        const have = await recordsFor(db(), recent.docs.map((d) => d.id));
+        for (const d of recent.docs) {
+          if (have[d.id]) continue;
+          const rec = await ensureRecord(db(), d.id, { source: "sweep", now, cutoverAt: Math.max(at, now - SWEEP_SEND_MS) });
+          if (rec) summary.created.push(`${rec.ref}:${rec.admin.status}`);
+        }
       }
       const open = await db().collection(MAILS).where("open", "==", true).limit(100).get();
       for (const s of open.docs) {
@@ -471,8 +506,11 @@ function createOrderMails({ getDb, getStripe = () => null, sendMail, receiptMess
     const jst = new Date(now + 9 * 3600e3);
     const day = jst.toISOString().slice(0, 10);
     const r = await report(db(), { now });
-    const notices = r.orders.filter((o) => o.problems.some((p) => !p.endsWith("_legacy")));
-    const legacy = r.orders.filter((o) => o.problems.length && o.problems.every((p) => p.endsWith("_legacy")));
+    const at = await ready();
+    // Orders from before this existed are listed on the shipping page only; a later one the sweep could not send is mailed.
+    const earlier = (o) => o.paidAt < at && o.problems.every((p) => p.endsWith("_legacy"));
+    const notices = r.orders.filter((o) => o.problems.length && !earlier(o));
+    const legacy = r.orders.filter((o) => o.problems.length && earlier(o));
     const late = await lateOrders();
     log.log("Order notice check:", JSON.stringify({ day, orders: r.counts.orders, smtp: r.smtp?.ok ?? null,
       problems: notices.map((o) => `${o.ref}:${o.problems.join("+")}`), legacy: legacy.map((o) => o.ref), late: late.map((o) => o.ref) }));
