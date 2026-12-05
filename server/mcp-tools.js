@@ -58,7 +58,7 @@ const TOOLS = [
     description: "期間（日本時間、最大92日）の売上：注文数・金額・返金・送料、商品別の数量と売上、定期便、発送待ちの件数。顧客の個人情報は含みません。",
     input: schema({ from: str("開始日 YYYY-MM-DD（省略：今日）"), to: str("終了日 YYYY-MM-DD（省略：開始日と同じ）") }, [], false) },
   { name: "get_orders", title: "注文・発送の確認",
-    description: "注文と定期便の発送の一覧（受付番号・状態・商品・金額・都道府県・発送方法・追跡番号）。氏名・住所・連絡先は返しません。発送の操作は管理画面で行います。",
+    description: "注文と定期便の発送の一覧（受付番号・状態・商品・金額・都道府県・発送方法・追跡番号）と、各注文の通知の送信状態（notice.admin：店舗への新規注文メール、notice.customer：お客様への確認メール。sent 以外は要確認）。notices にはメール送信アカウントの状態と、通知の確認が必要な注文の一覧が入ります。氏名・住所・連絡先は返しません。発送の操作・メールの再送は管理画面で行います。",
     input: schema({ view: str("open（未発送）/ soon（明日までに発送）/ late（遅れ）/ shipped（発送済み）", { enum: ["open", "soon", "late", "shipped"] }),
       kind: str("all / order（通常の注文）/ subscription（定期便）", { enum: ["all", "order", "subscription"] }) }, [], false) },
   { name: "get_history", title: "記録の確認",

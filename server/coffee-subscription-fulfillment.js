@@ -404,7 +404,7 @@ async function sendSubscriptionShippedMail(db, { shipmentId, to, kind, month, se
 // ---- Router (signed-in staff only; the actor is the server's record of the session, never taken from the request) ----
 const enabled = (env) => staffAuth.configFrom(env).enabled;
 
-function createRouter({ getDb, getStripe = () => null, notify = async () => {}, sendMail = async () => {}, onMailFailed = null, env = process.env, clock = Date.now, log = console,
+function createRouter({ getDb, getStripe = () => null, notify = async () => {}, sendMail = async () => {}, onMailFailed = null, orderMails = null, env = process.env, clock = Date.now, log = console,
   limiter = createRateLimiter({ limit: 60, windowMs: 60 * 1000 }), loginLimiter } = {}) {
   const router = express.Router();
   router.use((req, res, next) => {
@@ -465,6 +465,8 @@ function createRouter({ getDb, getStripe = () => null, notify = async () => {}, 
   require("./coffee-subscription-email-cancel").addRoutes(router, { getDb, getStripe, sendMail, env, clock, log });
   // Store orders on the same page, behind the same staff sign-in (server/order-fulfillment.js).
   require("./order-fulfillment").addRoutes(router, { getDb, sendMail, clock, log, onMailFailed });
+  // Each order's notices (the shop's mail, the customer's receipt): state, send again, confirmed (server/order-mails.js).
+  if (orderMails) orderMails.addRoutes(router);
   // 商品の販売状態 (販売中・売り切れ・COMING SOON) and roasted stock, behind the same staff sign-in (server/sale-status.js).
   require("./sale-status").addRoutes(router, { getDb, clock, log });
   // 豆の在庫台帳（生豆・焙煎・店舗用・オンライン用）, behind the same sign-in; changes by the owner only (server/bean-ops.js).

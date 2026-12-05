@@ -108,6 +108,16 @@ on:
       - 'src/lib/canonical.js'
       - 'src/lib/seo.js'
       - 'server/domains.test.js'
+      # Order notices: started by Stripe's webhook, recorded per mail, retried, never twice (2026-12-05)
+      - 'server/order-mails*'
+      - 'server/index-boot.test.js'
+      - 'src/components/OrderNoticePanel.jsx'
+      - 'src/lib/subscriptionShippingAdmin.js'
+      - 'src/pages/SubscriptionShippingAdminPage.jsx'
+      - 'src/components/OrderShippingPanel.jsx'
+      - 'server/coffee-subscription-fulfillment.js'
+      - 'server/order-fulfillment.js'
+      - 'docs/order-notices.md'
       - 'index.html'
       - 'vercel.json'
       - 'public/robots.txt'
@@ -195,6 +205,7 @@ jobs:
           node --check server/mcp-oauth.js
           node --check server/mcp-server.js
           node --check server/mcp-tools.js
+          node --check server/order-mails.js
       - name: Install site dependencies
         run: npm ci
       - name: Install payment server dependencies
@@ -221,7 +232,7 @@ jobs:
       - name: Build site preview
         run: npm run build
       - name: Unit tests
-        run: node --test server/catalog.test.js server/orders.test.js server/inventory-launch.test.js server/quote.test.js server/checkout-policy.test.js server/promo.test.js server/brazil-lot.test.js server/initial-stock.test.js server/refunds.test.js server/factory-refund-api.test.js server/subscriptions-paused.test.js server/coffee-subscription.test.js server/store-cards.test.js server/coffee-subscription-backend.test.js server/coffee-subscription-account.test.js server/factory-subscription-read.test.js server/product-detail.test.js server/inventory.test.js server/inventory-scenarios.test.js server/inventory-adjustments.test.js server/firestore-preview-checkout.test.js server/factory-inventory-api.test.js server/rate-limit.test.js server/coffee-subscription-fulfillment.test.js server/coffee-subscription-mail.test.js server/domestic-shipping.test.js server/cart-expiry.test.js server/address-format.test.js server/order-notice.test.js server/customer-mails.test.js
+        run: node --test server/catalog.test.js server/orders.test.js server/inventory-launch.test.js server/quote.test.js server/checkout-policy.test.js server/promo.test.js server/brazil-lot.test.js server/initial-stock.test.js server/refunds.test.js server/factory-refund-api.test.js server/subscriptions-paused.test.js server/coffee-subscription.test.js server/store-cards.test.js server/coffee-subscription-backend.test.js server/coffee-subscription-account.test.js server/factory-subscription-read.test.js server/product-detail.test.js server/inventory.test.js server/inventory-scenarios.test.js server/inventory-adjustments.test.js server/firestore-preview-checkout.test.js server/factory-inventory-api.test.js server/rate-limit.test.js server/coffee-subscription-fulfillment.test.js server/coffee-subscription-mail.test.js server/domestic-shipping.test.js server/cart-expiry.test.js server/address-format.test.js server/order-notice.test.js server/customer-mails.test.js server/order-mails.test.js server/index-boot.test.js
       - name: Set up Java for Firestore emulator
         uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
@@ -231,7 +242,7 @@ jobs:
         run: >
           npx --yes firebase-tools@13.35.1 emulators:exec --only firestore
           --project demo-ryuge-inventory
-          "node --test --test-concurrency=1 server/inventory-firestore-emulator.test.js server/coffee-subscription-emulator.test.js server/coffee-subscription-fulfillment-emulator.test.js server/order-fulfillment-emulator.test.js server/factory-store-ops-emulator.test.js server/sale-status-emulator.test.js server/bean-stock-emulator.test.js server/mcp-emulator.test.js"
+          "node --test --test-concurrency=1 server/inventory-firestore-emulator.test.js server/coffee-subscription-emulator.test.js server/coffee-subscription-fulfillment-emulator.test.js server/order-fulfillment-emulator.test.js server/factory-store-ops-emulator.test.js server/sale-status-emulator.test.js server/bean-stock-emulator.test.js server/mcp-emulator.test.js server/order-mails-emulator.test.js"
       # Factory orders and shipping, notices (2026-11-22): their own step, so the unit test list above stays as it is.
       - name: Unit tests (Factory store operations and notices)
         run: node --test server/factory-store-ops.test.js

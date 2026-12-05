@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  MAIL_TEXT, METHOD_TEXT, ORDER_BLOCKER_TEXT, ORDER_HOLD_TEXT, ORDER_METHODS, ORDER_STATUS_TEXT, ORDER_WARNING_TEXT, PAYMENT_TEXT,
+  MAIL_TEXT, NOTICE_TEXT, METHOD_TEXT, ORDER_BLOCKER_TEXT, ORDER_HOLD_TEXT, ORDER_METHODS, ORDER_STATUS_TEXT, ORDER_WARNING_TEXT, PAYMENT_TEXT,
   beanName, dayLabel, errorText, newRequestId, shippingApi,
 } from "../lib/subscriptionShippingAdmin";
 import { PHONE_MISSING, addressText } from "../lib/addressFormat";
@@ -84,6 +84,7 @@ function Order({ o, onChanged, onSignedOut }) {
         {o.status !== "shipped" && <div><dt>発送予定</dt><dd>目標 {dayLabel(o.aimDay)}・期限 {dayLabel(o.shipBy)}（3営業日）</dd></div>}
         {o.status === "held" && <div><dt>保留の理由</dt><dd>{ORDER_HOLD_TEXT[o.holdReason] || o.holdReason}</dd></div>}
         {o.status === "shipped" && <div><dt>発送</dt><dd>{jstTime(o.shippedAt)}・{METHOD_TEXT[o.method] || o.method}{o.trackingNumber ? `・追跡番号 ${o.trackingNumber}` : ""}</dd></div>}
+        {o.notice && <div><dt>注文の通知</dt><dd>店舗 {NOTICE_TEXT[o.notice.admin] || o.notice.admin}・お客様 {NOTICE_TEXT[o.notice.customer] || o.notice.customer}</dd></div>}
         {o.status === "shipped" && <div><dt>お客様へのメール</dt><dd>{MAIL_TEXT[o.mail] || "—"}</dd></div>}
       </dl>
       {o.blockers.map((c) => <p key={c} className="subm-alert" role="alert">{ORDER_BLOCKER_TEXT[c] || c}</p>)}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import OrderShippingPanel from "../components/OrderShippingPanel";
+import OrderNoticePanel from "../components/OrderNoticePanel";
 import ProductBoard from "../components/admin/ProductBoard";
 import { LedgerPanel, RoastPanel } from "../components/admin/BeanPanels";
 import { useBeanOverview } from "../lib/beanAdmin";
@@ -439,6 +440,7 @@ export default function SubscriptionShippingAdminPage() {
       {tab === "products" && <ProductBoard owner={owner} onSignedOut={signedOut} onOpen={chooseTab} />}
       {(tab === "roasts" || tab === "ledger") && <BeanTabs tab={tab} owner={owner} onSignedOut={signedOut} />}
       {tab === "security" && <SecurityPanel onSignedOut={signedOut} />}
+      {tab === "orders" && <OrderNoticePanel onSignedOut={signedOut} />}
       {tab === "orders" && <OrderShippingPanel onSignedOut={signedOut} />}
       {tab === "subscriptions" && (<>
       <p className="subm-note">2種類の豆を選んで「発送準備」（在庫を1袋ずつ確保）→ 梱包 →「発送済みにする」（ここで在庫が減ります）。土日祝の発送日は翌営業日に移っています。</p>
