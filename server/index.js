@@ -129,7 +129,9 @@ app.use(cors());
 // the connection with a passkey on coffee.ryuge.biz/admin/connect. Off (404) with MCP_ENABLED=false; read-only with
 // MCP_WRITE_ENABLED=false. docs/chatgpt-mcp.md.
 app.use(require("./mcp-oauth").createPublicRouter({ getDb: () => db }));
-app.use(require("./mcp-server").createHandler({ getDb: () => db }));
+// Shipping from the chat (server/shop-shipping.js, 2026-12-05): the shop's mail account and order notices, as the admin page uses them.
+app.use(require("./mcp-server").createHandler({ getDb: () => db, shipping: { sendMail: shopMail, orderMails, log: console,
+  onMailFailed: (failure) => factoryNotice(() => storeEvents.mailFailed(db, failure)) } }));
 
 // 珈琲の定期便 sign-up (server/coffee-subscription-checkout.js): 404 unless COFFEE_SUBSCRIPTION_ENABLED=true and the five
 // STRIPE_PRICE_COFFEE_SUB_* price ids are set. Sign-ups also stay paused on the store (src/productData.js).
