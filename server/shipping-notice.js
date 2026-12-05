@@ -32,6 +32,41 @@ function validTracking(value) {
   return t;
 }
 
+// A tracking number as said in a chat (2026-12-05): full-width digits, spaces and any kind of dash allowed, then checked
+// against the method. Japan Post domestic numbers are 11 or 12 digits (12 shown 4-4-4, as on the label); international ones
+// follow the UPU S10 form (2 letters, 8 digits, a check digit, JP) with its check digit. Anything else is not refused but
+// returned as an issue, so the CEO is asked once before it goes to a customer.
+const DOMESTIC = ["letterpack_light", "letterpack_plus", "yupack", "clickpost"];
+function compactTracking(value) {
+  return String(value ?? "").normalize("NFKC").replace(/[\s\-‐‑‒–—―−ーｰ_]/g, "").toUpperCase();
+}
+function s10CheckDigit(eight) {
+  const w = [8, 6, 4, 2, 3, 5, 9, 7];
+  const sum = String(eight).split("").reduce((t, d, i) => t + Number(d) * w[i], 0);
+  const c = 11 - (sum % 11);
+  return c === 10 ? 0 : c === 11 ? 5 : c;
+}
+const domesticCheckDigit = (eleven) => Number(BigInt(eleven) % 7n);
+function checkTracking(method, value) {
+  const compact = compactTracking(value);
+  if (!/^[A-Z0-9]{6,30}$/.test(compact)) { const e = new Error("INVALID_TRACKING_NUMBER"); e.code = "INVALID_TRACKING_NUMBER"; throw e; }
+  const issues = [];
+  let number = compact;
+  if (DOMESTIC.includes(method)) {
+    if (!/^\d{11,12}$/.test(compact)) issues.push("TRACKING_FORMAT_UNUSUAL");
+    else if (compact.length === 12) {
+      number = `${compact.slice(0, 4)}-${compact.slice(4, 8)}-${compact.slice(8)}`;
+      // 12 digits: the last is the first eleven mod 7 (Japan Post's check digit, as published by third parties).
+      if (domesticCheckDigit(compact.slice(0, 11)) !== Number(compact[11])) issues.push("TRACKING_CHECK_DIGIT");
+    }
+  } else if (method === "intl_air_packet") {
+    const m = /^([A-Z]{2})(\d{8})(\d)([A-Z]{2})$/.exec(compact);
+    if (!m || m[4] !== "JP") issues.push("TRACKING_FORMAT_UNUSUAL");
+    else if (s10CheckDigit(m[2]) !== Number(m[3])) issues.push("TRACKING_CHECK_DIGIT");
+  }
+  return { number, compact, issues };
+}
+
 const yen = (n) => `${Number(n).toLocaleString("ja-JP")}円`;
 
 // The customer's "shipped" mail (CEO wording, 2026-11-23): one text for store orders and 珈琲の定期便 deliveries.
@@ -54,11 +89,11 @@ function goodsOf(items) {
 }
 const unitOf = (item) => ((item.kind || "beans") === "beans" ? "袋" : "点");
 
-function shippedMailJa({ to, goods, refLine, productLines, quantityText, shippedAt, method, trackingNumber }) {
+function shippedMailJa({ to, goods, refLine, productLines, quantityText, shippedAt, method, trackingNumber, subject = null, intro = null }) {
   const m = METHODS[method] || { ja: method };
-  return { to, subject: `【龍華珈琲】${goods.subjectNoun}を発送いたしました`, text: [
+  return { to, subject: subject || `【龍華珈琲】${goods.subjectNoun}を発送いたしました`, text: [
     "いつも龍華珈琲をご利用いただき、誠にありがとうございます。",
-    `本日、${goods.noun}を発送いたしました。`,
+    ...(intro || [`本日、${goods.noun}を発送いたしました。`]),
     "",
     "【発送内容】",
     ...(refLine ? [`・${refLine}`] : []),
@@ -79,12 +114,18 @@ function shippedMailJa({ to, goods, refLine, productLines, quantityText, shipped
 }
 
 // A store order: what was bought, how it travels, the tracking number. items: [{ name, quantity, kind }].
-function orderShippedMail({ to, ref = null, items, method, trackingNumber, shippedAt, english = false }) {
+// tracking (2026-12-05): the mail for a tracking number registered after the parcel was shipped ("later"), or one that
+// corrects the number sent before ("correction"). The same lines as the shipped mail, with its own subject and opening.
+function orderShippedMail({ to, ref = null, items, method, trackingNumber, shippedAt, english = false, tracking = null }) {
   const goods = goodsOf(items);
   if (english) {
     const m = METHODS[method] || { en: method };
-    return { to, subject: goods.coffee ? "Ryuge Coffee: your coffee has been shipped" : "Ryuge Coffee: your order has been shipped", text: [
-      "Thank you for choosing Ryuge Coffee.", "Your order was shipped today.", "",
+    const subjectEn = tracking === "correction" ? "Ryuge Coffee: corrected tracking number" : tracking === "later" ? "Ryuge Coffee: your tracking number"
+      : goods.coffee ? "Ryuge Coffee: your coffee has been shipped" : "Ryuge Coffee: your order has been shipped";
+    const introEn = tracking === "correction" ? `The tracking number we sent for your order shipped on ${jstDateEn(shippedAt)} was wrong. We apologize. The correct number is below.`
+      : tracking === "later" ? `Here is the tracking number for your order shipped on ${jstDateEn(shippedAt)}.` : "Your order was shipped today.";
+    return { to, subject: subjectEn, text: [
+      "Thank you for choosing Ryuge Coffee.", introEn, "",
       "[Shipment]", ...(ref ? [`- Order number: ${ref}`] : []), ...items.map((i) => `- ${i.name} × ${i.quantity}`), `- Shipped on: ${jstDateEn(shippedAt)}`, `- Shipping: ${m.en}`,
       ...(trackingNumber ? [`- Tracking number: ${trackingNumber}`, "", "You can follow the parcel on Japan Post's tracking service:", trackingUrl(trackingNumber)] : []), "",
       "We hope it brings you a calm and pleasant moment.", "", `Questions: ${CONTACT}`, "", "Ryuge Coffee / 龍華珈琲"].join("\n") };
@@ -92,7 +133,12 @@ function orderShippedMail({ to, ref = null, items, method, trackingNumber, shipp
   const single = items.length === 1;
   const sameUnit = items.every((i) => unitOf(i) === unitOf(items[0]));
   const total = items.reduce((n, i) => n + Number(i.quantity || 0), 0);
+  const later = tracking === "later" || tracking === "correction";
   return shippedMailJa({ to, goods, method, trackingNumber, shippedAt, refLine: ref ? `ご注文番号：${ref}` : null,
+    subject: tracking === "correction" ? "【龍華珈琲】お問い合わせ番号の訂正" : later ? "【龍華珈琲】お問い合わせ番号のお知らせ" : null,
+    intro: tracking === "correction"
+      ? [`${jstDateJa(shippedAt)}に発送いたしました${goods.noun}について、先日お知らせしたお問い合わせ番号に誤りがございました。`, "大変申し訳ございません。正しい番号は次のとおりです。"]
+      : later ? [`${jstDateJa(shippedAt)}に発送いたしました${goods.noun}の、お問い合わせ番号をお知らせいたします。`] : null,
     productLines: single ? [items[0].name] : items.map((i) => `${i.name}（${i.quantity}${unitOf(i)}）`),
     quantityText: single ? `${items[0].quantity}${unitOf(items[0])}` : `計${total}${sameUnit ? unitOf(items[0]) : "点"}` });
 }
@@ -144,5 +190,5 @@ async function mailStatus(db, keys) {
   return Object.fromEntries(snaps.map((s, i) => [keys[i], s.exists ? s.data().status : null]));
 }
 
-module.exports = { MAILS, METHODS, TRACKING_RE, TRACKING_SERVICE_URL, trackingUrl, validMethod, validTracking, orderShippedMail, subscriptionShippedMail, goodsOf,
+module.exports = { MAILS, METHODS, DOMESTIC, TRACKING_RE, compactTracking, s10CheckDigit, checkTracking, TRACKING_SERVICE_URL, trackingUrl, validMethod, validTracking, orderShippedMail, subscriptionShippedMail, goodsOf,
   readClaim, deliver, claimRetry, mailStatus, yen };

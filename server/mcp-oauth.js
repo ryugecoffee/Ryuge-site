@@ -44,6 +44,9 @@ const ACCESS_LEVELS = ["read", "write"];
 // the per-connector one. MCP_REDIRECT_URIS (comma separated, exact https addresses) adds others.
 const CHATGPT_REDIRECTS = ["https://chatgpt.com/connector_platform_oauth_redirect"];
 const CHATGPT_REDIRECT_RE = /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]{1,128}$/;
+// RYUGE AI Company (ryuge-inc/ryuge-ai-company, 2026-12-05): its Jennifer uses the same tools as ChatGPT, through the same
+// CEO passkey approval (設定 → 店舗（龍華珈琲）との接続 in Company opens /admin/connect here). Only its production address.
+const COMPANY_REDIRECTS = ["https://ryuge-ai-company.vercel.app/api/shop/oauth/callback"];
 
 class OAuthError extends Error {
   constructor(error, status = 400, description = "") { super(error); this.error = error; this.status = status; this.description = description; }
@@ -70,7 +73,7 @@ function mcpConfig(env = process.env, now = Date.now()) {
     baseUrl, issuer: baseUrl, resource: `${baseUrl}/mcp`,
     authorizeUrl: `${owner.adminUrl}/admin/connect`,
     ownerKey: owner.ownerKey, owner,
-    redirectAllowed: (uri) => CHATGPT_REDIRECTS.includes(uri) || CHATGPT_REDIRECT_RE.test(uri) || extra.includes(uri),
+    redirectAllowed: (uri) => CHATGPT_REDIRECTS.includes(uri) || CHATGPT_REDIRECT_RE.test(uri) || COMPANY_REDIRECTS.includes(uri) || extra.includes(uri),
   };
 }
 
@@ -109,7 +112,7 @@ const cleanName = (v) => [...String(v || "")].filter((c) => c.charCodeAt(0) >= 3
 
 async function registerClient(db, body, { config, now = Date.now() }) {
   const uris = Array.isArray(body?.redirect_uris) ? body.redirect_uris.map(String) : [];
-  if (!uris.length || uris.length > 5 || !uris.every((u) => config.redirectAllowed(u))) oauthFail("invalid_redirect_uri", 400, "Only ChatGPT's redirect addresses are accepted.");
+  if (!uris.length || uris.length > 5 || !uris.every((u) => config.redirectAllowed(u))) oauthFail("invalid_redirect_uri", 400, "Only ChatGPT's (or RYUGE AI Company's) redirect addresses are accepted.");
   const method = body?.token_endpoint_auth_method === undefined ? "client_secret_basic" : String(body.token_endpoint_auth_method);
   if (!["none", "client_secret_post", "client_secret_basic"].includes(method)) oauthFail("invalid_client_metadata", 400, "token_endpoint_auth_method");
   const grantTypes = Array.isArray(body?.grant_types) ? body.grant_types.map(String) : ["authorization_code", "refresh_token"];

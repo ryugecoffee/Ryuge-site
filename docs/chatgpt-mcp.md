@@ -46,6 +46,11 @@ ChatGPT の画面の名前は変わることがあります。2026年12月時点
 | 価格変更 | 「カラモを 2,000 円にして」「カラモを元の価格に戻して」 |
 | 売上 | 「今月の売上を商品別に」「昨日の売上は？」 |
 | 注文 | 「未発送の注文は？」「発送が遅れている注文はある？」 |
+| 発送 | 「R-2WTBMRN3 をクリックポストで発送した。追跡番号は 1234-5678-9012」「カラモの注文をレターパックライトで発送、1111-2222-3333」 |
+| 複数の発送 | 「R-AAAAAAAA はゆうパック 1111-2222-3333、R-BBBBBBBB はクリックポスト 4444-5555-6666 で発送」 |
+| 追跡番号の後登録・訂正 | 「R-2WTBMRN3 の追跡番号は 1234-5678-9012」「R-2WTBMRN3 の番号を 1234-5678-9013 に直して」 |
+| メールの再送 | 「R-2WTBMRN3 の発送メールを再送して」（送信に失敗したものだけ） |
+| 注文の通知 | 「R-3C7CW5FG の通知は確認済みにして」「R-3C7CW5FG のお客様メールを再送して」 |
 
 ChatGPT は、記録・変更の前に内容を確認します。止まった場合は、理由（`message`）がそのまま伝えられます（例：生豆が足りない、二重登録の疑い）。止まった操作は何も記録されていません。
 
@@ -67,10 +72,17 @@ ChatGPT は、記録・変更の前に内容を確認します。止まった場
 | `start_sale` / `stop_sale` | 販売中／売り切れ・COMING SOON（パナマ・ケニアなど販売状態を管理する商品） | `server/sale-status.js` setStatus |
 | `hide_product` / `unhide_product` | 非公開・再公開 | `server/product-settings.js` |
 | `change_price` | 価格変更・元の価格に戻す | `server/product-settings.js` |
+| `ship_orders` | 発送済み・追跡番号・お客様への発送メール（複数可） | `server/shop-shipping.js` → order-fulfillment shipOrderAndNotify |
+| `add_tracking` | 発送済みの注文の追跡番号の後登録・訂正（お知らせメール） | addTrackingAndNotify |
+| `resend_shipping_mail` | 送信に失敗した発送メールの再送（1回） | resendOrderMail |
+| `order_notice` | 注文の通知（店舗・お客様）の確認済み／再送 | `server/order-mails.js` markChecked / requestResend |
+
+発送は CEO の明確な指示がそのまま承認です（管理画面での承認は不要）。詳しくは `docs/shipping-from-chat.md`。
 
 **できないこと**（管理画面で行います）：
 - 返金・決済
-- 発送の操作・顧客の氏名や住所、連絡先の閲覧
+- 顧客の氏名や住所、連絡先の閲覧（送り状の住所は管理画面で）
+- 定期便の発送準備（豆の選択）
 - 定期便の契約
 - 焙煎記録の訂正
 - コードの変更

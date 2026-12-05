@@ -149,8 +149,63 @@ async function resumeOrder(db, { orderId, requestId, actor }, { now = Date.now()
   });
 }
 
+// A tracking number for an order already shipped (2026-12-05, from the chat): registered once per request id, never on an
+// order that is not shipped. The customer hears of it once per number, and only when it adds something:
+//  - the shipped mail was sent → a 「お問い合わせ番号のお知らせ」 (or 「訂正」 when it replaces a number sent before) mail,
+//    claimed in the same transaction (shippingMails/order_{pi}_t_{number}), so a repeat never mails twice;
+//  - the shipped mail failed or is still being sent → no second mail: the shipped mail, sent again, carries the new number;
+//  - a test order, no email, or notify false → recorded only.
+// A different number already on the order is replaced only with replace: true (the CEO's correction); the earlier one is kept.
+// One claim per number registered, numbered in order (A → B → A again is a third mail, not "already sent"); the current one
+// is kept on the order (fulfillment.trackingMailKey) for a resend.
+const trackingKey = (orderId, compact, seq = 1) => `order_${orderId}_t_${compact}_${seq}`;
+async function addTracking(db, { orderId, requestId, actor, trackingNumber, method = null, replace = false, notify = true }, { now = Date.now() } = {}) {
+  const m = method === null || method === undefined ? null : (() => { try { return notice.validMethod(method); } catch (e) { return fail(e.code); } })();
+  const t = (() => { try { return notice.validTracking(trackingNumber); } catch (e) { return fail(e.code); } })();
+  if (!t) fail("INVALID_TRACKING_NUMBER");
+  const compact = notice.compactTracking(t);
+  return operate(db, { action: "tracking", orderId, requestId, actor, method: m, tracking: t, reason: `${replace === true}|${notify !== false}` }, now, async ({ tx, orderRef, order }) => {
+    const state = stateOf(order);
+    if (state !== "shipped") fail("NOT_SHIPPED", 409, isEarlier(order) ? "EARLIER_ORDER" : state);
+    const f = order.fulfillment || {};
+    const before = f.trackingNumber || null;
+    const sameNumber = before && notice.compactTracking(before) === compact;
+    if (sameNumber && (!m || m === f.method)) return { orderId, status: "shipped", method: f.method, trackingNumber: before, applied: false, mailStatus: null, unchanged: true };
+    if (before && !sameNumber && replace !== true) fail("TRACKING_ALREADY_SET", 409, { trackingNumber: before });
+    const shippedClaim = await notice.readClaim(tx, db, `order_${orderId}`);
+    const seq = (f.trackingMailSeq || 0) + 1;
+    const key = trackingKey(orderId, compact, seq);
+    const claim = await notice.readClaim(tx, db, key);
+    // 「訂正」 only when the customer was told the earlier number: by its own mail, or by the shipped mail that carried it.
+    const told = (st) => st === "sent" || st === "sending";
+    const knewBefore = Boolean(before) && (f.trackingMailKey
+      ? told((await notice.readClaim(tx, db, f.trackingMailKey)).status)
+      : told(shippedClaim.status));
+    const email = String(order.customer?.email || "").trim();
+    const live = order.livemode === true;
+    let mail;
+    if (notify === false || sameNumber) mail = "not_requested";
+    else if (!email) mail = "no_email";
+    else if (!live) mail = "skipped_test";
+    else if (shippedClaim.exists && ["failed", "sending"].includes(shippedClaim.status)) mail = shippedClaim.status === "failed" ? "with_shipped_mail_resend" : "shipped_mail_pending";
+    else if (claim.exists) mail = "already";
+    else mail = "sending";
+    if (mail === "sending" || mail === "no_email" || mail === "skipped_test") claim.create({ kind: "order_tracking", orderId, status: mail === "sending" ? "sending" : mail });
+    const kind = before && !sameNumber && knewBefore ? "correction" : "later";
+    const claimed = mail === "sending" || mail === "no_email" || mail === "skipped_test";
+    tx.update(orderRef, patch(order, { trackingNumber: t, ...(m ? { method: m } : {}), trackingAddedAt: new Date(now), trackingAddedBy: actor,
+      ...(claimed ? { trackingMailKey: key, trackingMailSeq: seq, trackingMailKind: kind } : {}),
+      ...(before && !sameNumber ? { previousTrackingNumbers: [...(f.previousTrackingNumbers || []), before] } : {}) }, now, actor));
+    return { orderId, status: "shipped", method: m || f.method, trackingNumber: t, previousTrackingNumber: before && !sameNumber ? before : null, mailKind: kind,
+      mailKey: claimed ? key : null,
+      mail: mail === "sending" ? { to: email, key, kind, trackingNumber: t, method: m || f.method } : null, mailStatus: mail };
+  });
+}
+
 // The mail claimed by shipOrder, sent after its transaction (or a failed one sent again by staff).
-async function sendShippedMail(db, { orderId, to, order }, sendMail, log) {
+// tracking: "later" / "correction" for addTracking's mail (key: its own claim).
+// trackingNumber / method: as the transaction wrote them (not a later read, which another change could have overtaken).
+async function sendShippedMail(db, { orderId, to, order, tracking = null, key = null, trackingNumber, method }, sendMail, log) {
   const n = await productNames();
   const { CATALOG } = require("./catalog");
   const { BASE_CATALOG } = require("./catalog");
@@ -159,9 +214,41 @@ async function sendShippedMail(db, { orderId, to, order }, sendMail, log) {
   const items = (order.items || []).map((i) => ({ name: n[i.id] || i.id, quantity: i.quantity, kind: CATALOG[i.id]?.kind || BASE_CATALOG[sourceOfFeaturedSku(i.id)]?.kind || "other" }));
   const f = order.fulfillment || {};
   // The day it was marked shipped (a mail sent again by staff keeps that day).
-  const message = notice.orderShippedMail({ to, ref: ref(orderId), items, method: f.method, trackingNumber: f.trackingNumber, shippedAt: f.shippedAt || Date.now(),
-    english: String(order.countryCode || "JP").toUpperCase() !== "JP" });
-  return notice.deliver(db, `order_${orderId}`, message, sendMail, log);
+  const message = notice.orderShippedMail({ to, ref: ref(orderId), items, method: method ?? f.method,
+    trackingNumber: trackingNumber === undefined ? f.trackingNumber : trackingNumber, shippedAt: f.shippedAt || Date.now(),
+    english: String(order.countryCode || "JP").toUpperCase() !== "JP", tracking });
+  return notice.deliver(db, key || `order_${orderId}`, message, sendMail, log);
+}
+
+// Tracking added, then its claimed mail sent (the order as it is now, so the mail carries the number just registered).
+async function addTrackingAndNotify(db, input, { sendMail, log = console, now = Date.now(), onMailFailed = null } = {}) {
+  const r = await addTracking(db, input, { now });
+  let mailStatus = r.mailStatus || null;
+  if (r.mail) {
+    const fresh = (await db.collection(ORDERS).doc(r.orderId).get()).data();
+    mailStatus = await sendShippedMail(db, { orderId: r.orderId, to: r.mail.to, order: fresh, tracking: r.mail.kind, key: r.mail.key,
+      trackingNumber: r.mail.trackingNumber, method: r.mail.method }, sendMail, log);
+    if (mailStatus === "failed" && onMailFailed) await Promise.resolve(onMailFailed({ kind: "order", id: r.orderId, ref: ref(r.orderId) })).catch(() => {});
+  }
+  const { mail: _m, ...out } = r;
+  return { ...out, mailStatus };
+}
+
+// A failed mail of this order sent again, once: the shipped mail, else the mail of its current tracking number.
+// Each claim moves from "failed" to "sending" in a transaction first, so two resends never mail twice.
+async function resendOrderMail(db, { orderId }, { sendMail, log = console } = {}) {
+  if (!ORDER_ID_RE.test(String(orderId || ""))) fail("INVALID_ORDER");
+  const order = (await db.collection(ORDERS).doc(orderId).get()).data();
+  if (!order) fail("UNKNOWN_ORDER", 404);
+  const to = String(order.customer?.email || "").trim();
+  if (await notice.claimRetry(db, `order_${orderId}`)) {
+    return { orderId, mail: "shipped", mailStatus: await sendShippedMail(db, { orderId, to, order }, sendMail, log) };
+  }
+  const f = order.fulfillment || {};
+  if (f.trackingMailKey && await notice.claimRetry(db, f.trackingMailKey)) {
+    return { orderId, mail: "tracking", mailStatus: await sendShippedMail(db, { orderId, to, order, tracking: f.trackingMailKind || "later", key: f.trackingMailKey }, sendMail, log) };
+  }
+  return fail("MAIL_NOT_FAILED", 409);
 }
 
 // Shipped, then the claimed mail sent: the one way an order is marked shipped (the shop's page and Factory alike).
@@ -240,13 +327,8 @@ function addRoutes(router, { getDb, sendMail, clock, log, onMailFailed = null })
     { orderId: b.orderId, requestId: b.requestId, actor, method: b.method, trackingNumber: b.trackingNumber },
     { sendMail, log, now: clock(), onMailFailed })));
   // A failed shipping mail, sent again (only from "failed", once).
-  router.post("/orders/resend-mail", handle(async (b) => {
-    if (!ORDER_ID_RE.test(String(b.orderId || ""))) fail("INVALID_ORDER");
-    if (!(await notice.claimRetry(getDb(), `order_${b.orderId}`))) fail("MAIL_NOT_FAILED", 409);
-    const order = (await getDb().collection(ORDERS).doc(b.orderId).get()).data();
-    return { orderId: b.orderId, mailStatus: await sendShippedMail(getDb(), { orderId: b.orderId, to: String(order.customer?.email || "").trim(), order }, sendMail, log) };
-  }));
+  router.post("/orders/resend-mail", handle(async (b) => resendOrderMail(getDb(), { orderId: b.orderId }, { sendMail, log })));
 }
 
 module.exports = { ORDERS_FROM_DAY, ORDERS, OPS, ADDRESS_VIEWS, STATES, HOLD_REASONS, OrderFulfillmentError, blockers, stateOf, prepareOrder, shipOrder, holdOrder,
-  resumeOrder, sendShippedMail, shipOrderAndNotify, workList, orderAddress, addRoutes, ref, productNames };
+  resumeOrder, sendShippedMail, shipOrderAndNotify, addTracking, addTrackingAndNotify, resendOrderMail, trackingKey, isEarlier, workList, orderAddress, addRoutes, ref, productNames };

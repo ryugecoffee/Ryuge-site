@@ -7,7 +7,10 @@
 //   販売開始・販売停止                                      server/sale-status.js setStatus
 //   非公開・再公開・価格変更                                server/product-settings.js change
 //   商品・在庫・売上・注文の確認                            server/admin-products.js, bean-ops.js, factory-store-ops.js (no customer data)
-// Never: refunds, payments, shipping, customer addresses or contacts, 定期便 contracts, code or deploys.
+//   発送・追跡番号・発送メールの再送・注文通知の確認済み/再送（2026-12-05）  server/shop-shipping.js（管理画面と同じ発送の処理）
+// Never: refunds, payments, customer addresses or contacts, 定期便 contracts, code or deploys.
+// Shipping takes the CEO's own words (ceo_instruction): the order (number or product) and every tracking number must appear in
+// them, and anything unclear comes back as NEEDS_CONFIRMATION with nothing done (server/shop-shipping.js).
 // Every change: the grant must allow writing (the CEO chose 確認と記録・変更 when approving) and MCP_WRITE_ENABLED is not false;
 // a request id from ChatGPT (sent again: the first answer; reused for something else: refused); the actor mcp-chatgpt:<grant>
 // and channel mcp-chatgpt on every record; a same-content check (the same change from the same connection within
@@ -58,7 +61,7 @@ const TOOLS = [
     description: "期間（日本時間、最大92日）の売上：注文数・金額・返金・送料、商品別の数量と売上、定期便、発送待ちの件数。顧客の個人情報は含みません。",
     input: schema({ from: str("開始日 YYYY-MM-DD（省略：今日）"), to: str("終了日 YYYY-MM-DD（省略：開始日と同じ）") }, [], false) },
   { name: "get_orders", title: "注文・発送の確認",
-    description: "注文と定期便の発送の一覧（受付番号・状態・商品・金額・都道府県・発送方法・追跡番号）と、各注文の通知の送信状態（notice.admin：店舗への新規注文メール、notice.customer：お客様への確認メール。sent 以外は要確認）。notices にはメール送信アカウントの状態と、通知の確認が必要な注文の一覧が入ります。氏名・住所・連絡先は返しません。発送の操作・メールの再送は管理画面で行います。",
+    description: "注文と定期便の発送の一覧（受付番号・状態・商品・金額・都道府県・発送方法・追跡番号）と、各注文の通知の送信状態（notice.admin：店舗への新規注文メール、notice.customer：お客様への確認メール。sent 以外は要確認）。notices にはメール送信アカウントの状態と、通知の確認が必要な注文の一覧が入ります。氏名・住所・連絡先は返しません。発送は ship_orders、追跡番号の後登録は add_tracking、発送メールの再送は resend_shipping_mail、通知の確認済み・再送は order_notice。",
     input: schema({ view: str("open（未発送）/ soon（明日までに発送）/ late（遅れ）/ shipped（発送済み）", { enum: ["open", "soon", "late", "shipped"] }),
       kind: str("all / order（通常の注文）/ subscription（定期便）", { enum: ["all", "order", "subscription"] }) }, [], false) },
   { name: "get_history", title: "記録の確認",
@@ -112,6 +115,50 @@ const TOOLS = [
     description: "商品の販売価格（税込・円）を変えます。お店の表示と決済の金額が変わり、過去の注文は変わりません。元の価格の半分〜3倍まで。100g の豆を ¥1,000 にはできません（おすすめ枠の特別価格）。おすすめ枠・プロモーション品は変更できません。reset: true で元の価格に戻します。定期便の価格は変わりません。",
     input: schema({ sku: sku(), price: int("新しい価格（円、税込）", { minimum: 100, maximum: 100000 }), reset: bool("true: 元の価格に戻す（price は送らない）"),
       reason: str("理由（任意、300字まで）", { maxLength: 300 }) }, ["sku"], true) },
+  // ---- 発送（2026-12-05, server/shop-shipping.js） ----
+  { name: "ship_orders", title: "発送済みにする（追跡番号・お客様への発送メール）", write: true, shipping: true,
+    description: "CEO が発送を指示した注文（定期便は発送準備済みのもの）を発送済みにし、追跡番号を登録して、お客様に発送メール（追跡番号・日本郵便の追跡サービスの案内つき）を1回だけ送ります。複数の注文を一度に送れます（最大20件）。" +
+      "CEO の明確な指示がこの操作の承認です。注文は注文番号（R-から始まる8文字、定期便は SUB-）で指定し、CEO が商品名だけを言ったときは product に入れます（未発送でその商品を含む注文が1件だけのときに決まります）。" +
+      "ceo_instruction には CEO の指示の文をそのまま入れてください（注文番号か商品名、追跡番号がその中にある必要があります。推測した値は使えません）。" +
+      "1件でも曖昧（注文が複数・見つからない・追跡番号の形が違う・別の注文で使用済み）なら、どの注文にも何もせず NEEDS_CONFIRMATION と questions を返します。CEO に確認してから送り直してください。" +
+      "結果の mail がお客様へのメールの送信結果です。必ず CEO に伝えてください。すでに発送済みの注文は発送もメールも繰り返しません。",
+    input: schema({
+      items: { type: "array", minItems: 1, maxItems: 20, description: "発送する注文（1件ずつ）", items: { type: "object", additionalProperties: false, required: ["method"], properties: {
+        order: str("注文番号（例 R-2WTBMRN3、定期便は SUB-XXXXXX）。CEO が言ったとおり", { maxLength: 40 }),
+        product: str("CEO が商品で指定したときの商品名（例 カラモ）。注文番号と一緒に言われたときは照合に使います", { maxLength: 60 }),
+        method: str("配送方法：letterpack_light（レターパックライト）/ letterpack_plus（レターパックプラス）/ yupack（ゆうパック）/ clickpost（クリックポスト）/ intl_air_packet（国際エアパケット）",
+          { enum: Object.keys(require("./shipping-notice").METHODS) }),
+        tracking_number: str("追跡番号（お問い合わせ番号）。CEO が言ったとおり（ハイフン・全角可）", { maxLength: 40 }),
+        confirm_tracking: bool("追跡番号の確認（形が違う・別の注文と同じ番号）に CEO が「それで合っている」と答えたときだけ true（ceo_instruction には元の指示と CEO の確認の答えの両方をそのまま入れる）"),
+      } } },
+      ceo_instruction: str("CEO の指示の文（そのまま。注文番号か商品名と追跡番号を含む）", { maxLength: 2000 }),
+    }, ["items", "ceo_instruction"], true) },
+  { name: "add_tracking", title: "追跡番号を後から登録・訂正", write: true, shipping: true,
+    description: "すでに発送済みの注文に、追跡番号を後から登録します（最大20件）。お客様には「お問い合わせ番号のお知らせ」を1回だけ送ります（notify_customer: false で送らない）。" +
+      "別の番号が登録済みの注文は、CEO が訂正を指示したときだけ replace: true で直せます（お客様には訂正のメール）。発送メールが送信失敗のままの注文には追跡番号のメールは送らず、resend_shipping_mail で発送メールを再送すると番号も載ります。" +
+      "ceo_instruction・曖昧なときの扱いは ship_orders と同じです。",
+    input: schema({
+      items: { type: "array", minItems: 1, maxItems: 20, description: "追跡番号を登録する注文", items: { type: "object", additionalProperties: false, required: ["tracking_number"], properties: {
+        order: str("注文番号（R-から始まる8文字）", { maxLength: 40 }),
+        product: str("CEO が商品で指定したときの商品名（発送済みで追跡番号のない注文が1件だけのときに決まります）", { maxLength: 60 }),
+        tracking_number: str("追跡番号（CEO が言ったとおり）", { maxLength: 40 }),
+        method: str("配送方法が登録と違うと CEO が言ったときだけ", { enum: Object.keys(require("./shipping-notice").METHODS) }),
+        replace: bool("登録済みの別の番号を、CEO の訂正の指示で直すときだけ true"),
+        notify_customer: bool("false: お客様にメールを送らない（CEO が送らないと言ったときだけ）"),
+        confirm_tracking: bool("追跡番号の確認に CEO が「合っている」と答えたときだけ true"),
+      } } },
+      ceo_instruction: str("CEO の指示の文（そのまま）", { maxLength: 2000 }),
+    }, ["items", "ceo_instruction"], true) },
+  { name: "resend_shipping_mail", title: "発送メールの再送（送信失敗のみ）", write: true, shipping: true,
+    description: "送信に失敗した発送メール（または追跡番号のメール）を1回だけ再送します。送信済み・送信中・不明のメールは再送しません（状態を返します）。ceo_instruction（注文番号を含む CEO の指示の文）が必要です。",
+    input: schema({ order: str("注文番号（R-から始まる8文字）", { maxLength: 40 }),
+      ceo_instruction: str("CEO の指示の文（そのまま。注文番号を含む）", { maxLength: 2000 }) }, ["order", "ceo_instruction"], true) },
+  { name: "order_notice", title: "注文の通知：確認済み・再送", write: true, shipping: true,
+    description: "注文の通知（admin：店舗への新規注文メール、customer：お客様への注文確認メール）を、確認済みにする（checked：Gmail の送信済みにあった・別の方法で連絡した。メールは送りません）か、再送する（resend：送信失敗・不明・以前の方式のものだけ。1回）。" +
+      "get_orders の notices.needsCheck が対象です。どちらか CEO の指示に従ってください。ceo_instruction（注文番号を含む CEO の指示の文）が必要です。",
+    input: schema({ order: str("注文番号（R-から始まる8文字）", { maxLength: 40 }), action: str("checked / resend", { enum: ["checked", "resend"] }),
+      kind: str("admin / customer / both（省略：both）", { enum: ["admin", "customer", "both"] }),
+      ceo_instruction: str("CEO の指示の文（そのまま。注文番号を含む）", { maxLength: 2000 }) }, ["order", "action", "ceo_instruction"], true) },
 ];
 const BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 
@@ -138,6 +185,14 @@ function checkArgs(tool, args) {
     if (p.type === "integer" && (!Number.isSafeInteger(v) || (p.minimum !== undefined && v < p.minimum) || (p.maximum !== undefined && v > p.maximum))) throw new ToolError("INVALID_ARGUMENTS", { field: k });
     if (p.type === "string" && (typeof v !== "string" || (p.enum && !p.enum.includes(v)) || (p.maxLength && v.length > p.maxLength) || (p.pattern && !new RegExp(p.pattern).test(v)))) throw new ToolError("INVALID_ARGUMENTS", { field: k });
     if (p.type === "boolean" && typeof v !== "boolean") throw new ToolError("INVALID_ARGUMENTS", { field: k });
+    if (p.type === "array") {
+      if (!Array.isArray(v) || v.length < (p.minItems || 0) || v.length > (p.maxItems || 100)) throw new ToolError("INVALID_ARGUMENTS", { field: k });
+      v.forEach((item, i) => {
+        try { checkArgs({ input: { properties: p.items.properties, required: p.items.required || [] } }, item); } catch (e) {
+          throw new ToolError("INVALID_ARGUMENTS", { field: `${k}[${i}]`, ...(e.detail || {}) });
+        }
+      });
+    }
   }
 }
 
@@ -181,7 +236,7 @@ async function checkRepeat(db, { tool, args, grantId, now }) {
 }
 
 // ---- Running a tool --------------------------------------------------------------------------------------------------------
-async function run(db, name, args, { grant, now = Date.now(), env = process.env, writeEnabled = true }) {
+async function run(db, name, args, { grant, now = Date.now(), env = process.env, writeEnabled = true, shipping = null }) {
   const tool = BY_NAME.get(name);
   if (!tool) throw new ToolError("UNKNOWN_TOOL");
   checkArgs(tool, args || {});
@@ -199,6 +254,18 @@ async function run(db, name, args, { grant, now = Date.now(), env = process.env,
   const requestId = `mcp-${grantKey.slice(0, 8)}-${a.request_id}`;
   const dryRun = a.dry_run === true;
   const opts = { requestId, actor, channel: CHANNEL, now };
+  if (tool.shipping) {
+    // The shop's mail and notices (server/index.js); without them nothing is shipped (a customer would get no mail).
+    if (!shipping?.sendMail) throw new ToolError("SHIPPING_UNAVAILABLE");
+    const ss = require("./shop-shipping");
+    const ctx = { actor, now, keyPrefix: `mcp-${grantKey.slice(0, 8)}`, instruction: a.ceo_instruction ?? null, requireInstruction: true,
+      sendMail: shipping.sendMail, log: shipping.log || console, onMailFailed: shipping.onMailFailed || null, orderMails: shipping.orderMails || null };
+    if (name === "ship_orders") return ss.ship(db, { items: a.items, request_id: a.request_id, dry_run: dryRun }, ctx);
+    if (name === "add_tracking") return ss.addTracking(db, { items: a.items, request_id: a.request_id, dry_run: dryRun }, ctx);
+    if (dryRun) return { status: "PREVIEW", applied: false, tool: name, input: { order: a.order, action: a.action, kind: a.kind }, note: "何もしていません。dry_run なしで送ると実行します。" };
+    if (name === "resend_shipping_mail") return ss.resendShippingMail(db, { order: a.order }, ctx);
+    return ss.orderNotice(db, { order: a.order, kind: a.kind || "both", action: a.action }, ctx);
+  }
   if (name === "change_price" && (a.reset === true) === (a.price !== undefined)) throw new ToolError("INVALID_ARGUMENTS", { field: "price / reset" });
   if (name === "move_roasted_beans" && a.from === a.to) throw new ToolError("INVALID_ARGUMENTS", { field: "from / to" });
   const settings = require("./product-settings");
@@ -250,6 +317,13 @@ const HELP = {
   BELOW_HELD: "決済中・定期便で確保している袋より少なくはできません。",
   ROAST_TO_ORDER_OPEN: "受注後焙煎の袋がある間は、受注後焙煎（roast_to_order）で操作してください。",
   INVALID_ARGUMENTS: "入力が正しくありません。detail を見て直してください。",
+  SHIPPING_UNAVAILABLE: "発送の処理が今は使えません（何もしていません）。少し待ってからもう一度お試しください。",
+  INSTRUCTION_REQUIRED: "CEO の指示の文（ceo_instruction）が必要です。",
+  TOO_MANY: "一度に20件までです。分けてください。",
+  UNAVAILABLE: "通知の処理が今は使えません（何もしていません）。",
+  MAIL_NOT_FAILED: "再送できるのは送信に失敗したメールだけです。",
+  NOT_SHIPPED: "この注文はまだ発送済みではありません。",
+  TRACKING_ALREADY_SET: "別の追跡番号が登録済みです。訂正なら replace: true。",
   LOSS_RATE_OUT_OF_RANGE: "焙煎のロス率が範囲外です（8〜30%）。重さを確認してください。",
   ALLOCATION_MISMATCH: "店舗用とオンライン用の合計が焙煎後の重さと一致しません。",
 };
