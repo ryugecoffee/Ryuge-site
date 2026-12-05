@@ -46,6 +46,7 @@ function s10CheckDigit(eight) {
   const c = 11 - (sum % 11);
   return c === 10 ? 0 : c === 11 ? 5 : c;
 }
+const domesticCheckDigit = (eleven) => Number(BigInt(eleven) % 7n);
 function checkTracking(method, value) {
   const compact = compactTracking(value);
   if (!/^[A-Z0-9]{6,30}$/.test(compact)) { const e = new Error("INVALID_TRACKING_NUMBER"); e.code = "INVALID_TRACKING_NUMBER"; throw e; }
@@ -53,7 +54,11 @@ function checkTracking(method, value) {
   let number = compact;
   if (DOMESTIC.includes(method)) {
     if (!/^\d{11,12}$/.test(compact)) issues.push("TRACKING_FORMAT_UNUSUAL");
-    else if (compact.length === 12) number = `${compact.slice(0, 4)}-${compact.slice(4, 8)}-${compact.slice(8)}`;
+    else if (compact.length === 12) {
+      number = `${compact.slice(0, 4)}-${compact.slice(4, 8)}-${compact.slice(8)}`;
+      // 12 digits: the last is the first eleven mod 7 (Japan Post's check digit, as published by third parties).
+      if (domesticCheckDigit(compact.slice(0, 11)) !== Number(compact[11])) issues.push("TRACKING_CHECK_DIGIT");
+    }
   } else if (method === "intl_air_packet") {
     const m = /^([A-Z]{2})(\d{8})(\d)([A-Z]{2})$/.exec(compact);
     if (!m || m[4] !== "JP") issues.push("TRACKING_FORMAT_UNUSUAL");

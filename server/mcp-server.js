@@ -19,7 +19,8 @@ const INSTRUCTIONS = [
   "まず get_products で現状と SKU・bean_id を確認します。request_id は操作ごとに新しい UUID、同じ操作の再送だけ同じ値にします。",
   "REFUSED の答えは記録されていません。message を CEO に伝えてください。返金・顧客情報の操作はできません（管理画面で行います）。",
   "発送：CEO が注文（注文番号か商品）・配送方法・追跡番号を伝えて発送を指示したら、それが承認です。get_orders で未発送の注文を確かめ、ship_orders（発送済みの注文の追跡番号は add_tracking）に CEO の指示の文を ceo_instruction として渡します。",
-  "NEEDS_CONFIRMATION のときは何もしていません。questions を CEO に聞き、推測で埋めないでください。結果の mail（お客様へのメールの送信結果）は必ず CEO に伝えます。",
+  "NEEDS_CONFIRMATION のときは何もしていません。questions を CEO に聞き、推測で埋めないでください。結果の mail（お客様へのメールの送信結果）は必ず CEO に伝えます。PARTIAL は一部の注文だけ実行できなかった結果です。",
+  "ceo_instruction は CEO の言葉をそのまま（要約・言い換えなし）。確認に答えてもらったら、元の指示と確認の答えの両方を入れて送り直します。再送・通知の操作にも注文番号を含む CEO の言葉が必要です。",
 ].join("\n");
 // Codes of the shop's own refusals (nothing written): answered as a tool result with isError, not a protocol error.
 const REFUSAL_ERRORS = new Set(["BeanStockError", "SaleStatusError", "AdjustError", "ProductSettingsError", "StoreOpsError", "ToolError", "ShopShippingError",

@@ -66,6 +66,7 @@ const ISSUE_TEXT = {
   ORDER_NOT_FOUND: "この注文が見つかりません。注文番号（R-から始まる8文字）を確認してください。",
   AMBIGUOUS_ORDER: "当てはまる注文が複数あります。どの注文か（注文番号）を CEO に確認してください。",
   PRODUCT_MISMATCH: "この注文に、指示された商品が入っていません。注文番号か商品を確認してください。",
+  PAIRING_UNCLEAR: "指示の文で、どの追跡番号がどの注文のものか読み取れません（入れ替わりの可能性）。注文ごとの番号を CEO に確認してください。",
   NOT_IN_INSTRUCTION: "注文番号（または商品名）か追跡番号が CEO の指示の文に見当たりません。推測した値は使えません。CEO に確認してください。",
   INSTRUCTION_REQUIRED: "CEO の指示の文（ceo_instruction）が必要です。",
   TRACKING_FORMAT_UNUSUAL: "追跡番号の形が配送方法と合いません（国内は数字11〜12桁、国際は英字2・数字9・JP）。番号と配送方法を確認してください。",
@@ -107,7 +108,7 @@ async function loadDeliveries(db, now) {
 }
 const productMatches = (row, product) => {
   const q = words(product);
-  return Boolean(q) && row.items.some((i) => words(i.name).includes(q) || words(i.id) === q);
+  return q.length >= 2 && row.items.some((i) => words(i.name).includes(q) || words(i.id) === q);
 };
 const brief = (r) => ({ ref: r.ref, kind: r.kind, status: r.state, items: r.items.map((i) => `${i.name}×${i.quantity}`), ...(r.label ? { label: r.label } : {}),
   method: r.method, trackingNumber: r.trackingNumber });
@@ -118,6 +119,7 @@ function resolve(rows, { order, product }, eligible) {
     const key = orderKey(order);
     if (!key) return { issue: "ORDER_NOT_FOUND" };
     const found = rows.filter((r) => r.kind === key.kind && (key.id ? r.id === key.id : r.ref === key.ref));
+    if (product && found.length && !found.some((r) => productMatches(r, product))) return { issue: "PRODUCT_MISMATCH", candidates: found.slice(0, 5).map(brief) };
     if (key.kind === "subscription" && found.length > 1) {
       const open = found.filter((r) => r.state === "preparing");
       if (open.length === 1) return { row: open[0] };
@@ -133,25 +135,90 @@ function resolve(rows, { order, product }, eligible) {
   return { issue: found.length ? "AMBIGUOUS_ORDER" : "ORDER_NOT_FOUND", candidates: found.slice(0, 10).map(brief) };
 }
 
-// The CEO's words must contain the order (its 8 characters, or the product when it was found by product) and the number.
-function inInstruction(instruction, { row, product, byProduct, tracking }) {
-  const c = compact(instruction);
-  const w = words(instruction);
+// ---- The CEO's words ---------------------------------------------------------------------------------------------------
+// Whole tokens only (a run of letters and digits, joined by dashes; digit groups also by single spaces): a number the CEO
+// said must be said whole, so 12345678901 is not "in" 1234-5678-9012, and R-AAAAAAAA is not "in" a longer word.
+const JOIN = "-‐‑‒–—―−ーｰ";
+function tokensOf(instruction) {
+  const t = String(instruction ?? "").normalize("NFKC");
+  const re = new RegExp(`[A-Za-z0-9]+(?:[${JOIN}][A-Za-z0-9]+)*`, "g");
+  const list = [];
+  let m;
+  while ((m = re.exec(t))) list.push({ text: compact(m[0]), start: m.index, end: m.index + m[0].length });
+  const out = [];
+  for (let i = 0; i < list.length; i += 1) {
+    out.push(list[i]);
+    let joined = list[i].text;
+    let end = list[i].end;
+    for (let j = i + 1; j < list.length && j < i + 4; j += 1) {
+      if (!/^[ \u3000]{1,2}$/.test(t.slice(end, list[j].start)) || !/^\d+$/.test(joined) || !/^\d+$/.test(list[j].text)) break;
+      joined += list[j].text;
+      end = list[j].end;
+      out.push({ text: joined, start: list[i].start, end });
+    }
+  }
+  return out;
+}
+// Where the CEO's words name this order (its number, its PaymentIntent, or the product it was found by); -1: not named.
+function orderAt(instruction, tokens, { row, product, byProduct }) {
   const refPart = row.kind === "subscription" ? compact(row.ref) : row.ref.slice(2);
-  const orderSaid = c.includes(refPart) || (row.kind === "order" && c.includes(compact(row.id))) || (byProduct && product && w.includes(words(product)));
-  const trackingSaid = !tracking || c.includes(tracking.compact);
-  return orderSaid && trackingSaid;
+  const names = row.kind === "subscription" ? [refPart] : [refPart, `R${refPart}`, compact(row.id)];
+  const hit = tokens.find((tk) => names.includes(tk.text));
+  if (hit) return hit.start;
+  if (byProduct && product && words(product).length >= 2 && words(instruction).includes(words(product))) {
+    const at = String(instruction).normalize("NFKC").toLowerCase().indexOf(String(product).normalize("NFKC").toLowerCase());
+    return at >= 0 ? at : Number.NaN; // named, position unknown
+  }
+  return -1;
+}
+const trackingAt = (tokens, tracking) => { const hit = tokens.find((tk) => tk.text === tracking.compact); return hit ? hit.start : -1; };
+function inInstruction(instruction, { row, product, byProduct, tracking }) {
+  const tokens = tokensOf(instruction);
+  return orderAt(instruction, tokens, { row, product, byProduct }) !== -1 && (!tracking || trackingAt(tokens, tracking) !== -1);
+}
+// Several orders and numbers in one instruction: each number must sit with its own order — the order named just before it
+// (「R-A は 1111、R-B は 2222」) or just after it (「1111 は R-A、2222 は R-B」), the same way for all. A swap is asked back.
+function pairedAsSaid(instruction, planned) {
+  const tokens = tokensOf(instruction);
+  const items = planned.map((p) => ({ id: p.row.id, o: orderAt(instruction, tokens, p.found), t: trackingAt(tokens, p.tracking) }))
+    .filter((x) => Number.isFinite(x.o) && x.o >= 0 && x.t >= 0);
+  if (items.length < 2) return new Set();
+  const owner = (t, dir) => {
+    const cands = items.filter((x) => (dir < 0 ? x.o < t : x.o > t)).sort((a, b) => (dir < 0 ? b.o - a.o : a.o - b.o));
+    return cands[0]?.id;
+  };
+  const okBefore = items.every((x) => owner(x.t, -1) === x.id);
+  const okAfter = items.every((x) => owner(x.t, 1) === x.id);
+  return okBefore || okAfter ? new Set() : new Set(items.map((x) => x.id));
+}
+// confirm_tracking counts only when the CEO's words say so.
+const CONFIRMED_RE = /合って|あって|正しい|それで|そのまま|大丈夫|問題ない|同じ荷物|まとめ|同梱|OK|ok|オーケー|はい/;
+const confirmedBy = (item, instruction) => item.confirm_tracking === true && (instruction === null || instruction === undefined || CONFIRMED_RE.test(String(instruction)));
+// Both lists: store where each order was found, then check that each number sits with its own order.
+function checkPairs(plan, ctx) {
+  if (!ctx.instruction) return;
+  const planned = plan.filter((p) => p.row && p.tracking && p.found);
+  const bad = pairedAsSaid(ctx.instruction, planned);
+  for (const p of planned) if (bad.has(p.row.id)) p.out.issues.push(issueOf("PAIRING_UNCLEAR"));
 }
 
-function checkNumber(method, value, item, others, rowId) {
+function checkNumber(method, value, item, others, rowId, instruction) {
   let t;
   try { t = notice.checkTracking(method, value); } catch (e) { return { error: e.code || "INVALID_TRACKING_NUMBER" }; }
   const issues = [...t.issues];
   if (others.some((o) => o.id !== rowId && o.trackingNumber && compact(o.trackingNumber) === t.compact)) issues.push("TRACKING_IN_USE");
-  const open = item.confirm_tracking === true ? issues.filter((i) => !CONFIRMABLE.has(i)) : issues;
+  const open = confirmedBy(item, instruction) ? issues.filter((i) => !CONFIRMABLE.has(i)) : issues;
   return { tracking: t, issues: open };
 }
 
+async function registeredNumber(db, row) {
+  if (row.kind === "order") {
+    const s = await db.collection(of.ORDERS).doc(row.id).get();
+    return (s.exists && s.data().fulfillment?.trackingNumber) || null;
+  }
+  const s = await db.collection(require("./coffee-subscription-records").SHIPMENTS).doc(row.id).get();
+  return (s.exists && s.data().trackingNumber) || null;
+}
 const itemKey = (ctx, base, id) => `${ctx.keyPrefix}-${sha(`${base}|${id}`).slice(0, 24)}`;
 async function mailState(db, key) {
   if (!key) return null;
@@ -164,12 +231,14 @@ function needsInstruction(ctx) {
 }
 function finish(results, dryRun) {
   const blocked = results.some((r) => r.outcome === "needs_confirmation");
+  const partial = !blocked && !dryRun && results.some((r) => r.outcome === "refused");
   // In a stopped batch the clear items were not started either (sent again together once the questions are answered).
   if (blocked) for (const r of results) if (r.outcome === "ready") r.outcome = "not_started";
   return {
-    status: blocked ? "NEEDS_CONFIRMATION" : dryRun ? "PREVIEW" : "DONE",
+    status: blocked ? "NEEDS_CONFIRMATION" : dryRun ? "PREVIEW" : partial ? "PARTIAL" : "DONE",
     note: blocked ? "確認が必要な項目があるため、どの注文にも何もしていません（発送・メールなし）。questions を CEO に確認してから送り直してください。"
-      : dryRun ? "まだ何もしていません。この内容で dry_run なしで送ると実行します。" : undefined,
+      : dryRun ? "まだ何もしていません。この内容で dry_run なしで送ると実行します。"
+        : partial ? "一部の注文は実行できませんでした（refused）。ほかの注文は結果のとおり実行済みです。refused の理由を CEO に伝えてください。" : undefined,
     results,
     questions: results.filter((r) => r.outcome === "needs_confirmation").flatMap((r) => r.issues.map((i) => `${r.input}: ${i.message}`)),
   };
@@ -198,16 +267,17 @@ async function ship(db, { items, request_id: base, dry_run: dryRun = false }, ct
     const row = found.row;
     Object.assign(out, { ref: row.ref, kind: row.kind, items: row.items.map((i) => `${i.name}×${i.quantity}`) });
     plan[plan.length - 1].row = row;
+    plan[plan.length - 1].found = { row, product: item.product, byProduct: found.byProduct };
     if (seenTargets.has(row.id)) out.issues.push(issueOf("DUPLICATE_ORDER_IN_REQUEST"));
     seenTargets.add(row.id);
     if (row.kind === "subscription" && item.method === "intl_air_packet") out.issues.push(issueOf("SUBSCRIPTION_METHOD"));
     let tracking = null;
     if (item.tracking_number !== undefined && item.tracking_number !== null && item.tracking_number !== "") {
-      const t = checkNumber(item.method, item.tracking_number, item, rows, row.id);
+      const t = checkNumber(item.method, item.tracking_number, item, rows, row.id, ctx.instruction);
       if (t.error) { out.issues.push(issueOf(t.error)); continue; }
       tracking = t.tracking;
       out.issues.push(...t.issues.map((c) => issueOf(c)));
-      if (seenNumbers.has(tracking.compact) && item.confirm_tracking !== true) out.issues.push(issueOf("DUPLICATE_IN_REQUEST"));
+      if (seenNumbers.has(tracking.compact) && !confirmedBy(item, ctx.instruction)) out.issues.push(issueOf("DUPLICATE_IN_REQUEST"));
       seenNumbers.set(tracking.compact, row.id);
       plan[plan.length - 1].tracking = tracking;
       out.trackingNumber = tracking.number;
@@ -221,6 +291,7 @@ async function ship(db, { items, request_id: base, dry_run: dryRun = false }, ct
     if (!canShip(row)) out.issues.push(issueOf(row.kind === "subscription" ? "NOT_PREPARED" : "NOT_SHIPPABLE", { blockers: row.blockers }));
     if (ctx.instruction && !inInstruction(ctx.instruction, { row, product: item.product, byProduct: found.byProduct, tracking })) out.issues.push(issueOf("NOT_IN_INSTRUCTION"));
   }
+  checkPairs(plan, ctx);
   for (const p of plan) if (p.out.issues.length) p.out.outcome = "needs_confirmation";
   if (plan.some((p) => p.out.outcome === "needs_confirmation") || dryRun) return finish(plan.map((p) => p.out), dryRun);
 
@@ -240,9 +311,14 @@ async function ship(db, { items, request_id: base, dry_run: dryRun = false }, ct
           trackingNumber: p.tracking ? p.tracking.number : null }, deps);
       const key = `${p.row.kind === "order" ? "order" : "subscription"}_${p.row.id}`;
       const status = await mailState(db, key);
+      // Shipped by someone else meanwhile (or before this request): report the number actually registered, not ours.
+      const registered = r.applied === false || r.replay ? await registeredNumber(db, p.row) : (p.tracking ? p.tracking.number : null);
+      p.out.trackingNumber = registered;
       Object.assign(p.out, { outcome: r.status === "shipped" ? (r.replay ? "shipped_before_same_request" : r.applied === false ? "already_shipped" : "shipped") : "not_shipped",
         method: p.item.method, mailStatus: status, mail: mailText(status), ...(r.review ? { review: r.review } : {}),
-        trackingUrl: p.tracking ? notice.trackingUrl(p.tracking.compact) : null });
+        trackingUrl: registered ? notice.trackingUrl(compact(registered)) : null,
+        ...(r.applied === false && !r.replay && (registered ? compact(registered) : null) !== (p.tracking ? p.tracking.compact : null)
+          ? { note: "この注文は直前に別の操作で発送済みになっていました。登録されている追跡番号は trackingNumber のとおりです（指示の番号は登録していません）。" } : {}) });
     } catch (error) {
       Object.assign(p.out, { outcome: "refused", issues: [issueOf(error.code || "FAILED", error.detail ? { detail: error.detail } : {})] });
       if (!error.code) ctx.log?.error?.("Chat shipping failed:", String(error?.message || "").slice(0, 120));
@@ -269,17 +345,18 @@ async function addTracking(db, { items, request_id: base, dry_run: dryRun = fals
     if (found.issue) { out.issues.push(issueOf(found.issue, found.candidates ? { candidates: found.candidates } : {})); continue; }
     const row = found.row;
     plan[plan.length - 1].row = row;
+    plan[plan.length - 1].found = { row, product: item.product, byProduct: found.byProduct };
     Object.assign(out, { ref: row.ref, items: row.items.map((i) => `${i.name}×${i.quantity}`), registered: row.trackingNumber });
     if (seenTargets.has(row.id)) out.issues.push(issueOf("DUPLICATE_ORDER_IN_REQUEST"));
     seenTargets.add(row.id);
     if (item.method) { try { notice.validMethod(item.method); } catch { out.issues.push(issueOf("INVALID_SHIPPING_METHOD")); continue; } }
     const method = item.method || row.method;
-    const t = checkNumber(method, item.tracking_number, item, rows, row.id);
+    const t = checkNumber(method, item.tracking_number, item, rows, row.id, ctx.instruction);
     if (t.error) { out.issues.push(issueOf(t.error)); continue; }
     plan[plan.length - 1].tracking = t.tracking;
     out.trackingNumber = t.tracking.number;
     out.issues.push(...t.issues.map((c) => issueOf(c)));
-    if (seenNumbers.has(t.tracking.compact) && item.confirm_tracking !== true) out.issues.push(issueOf("DUPLICATE_IN_REQUEST"));
+    if (seenNumbers.has(t.tracking.compact) && !confirmedBy(item, ctx.instruction)) out.issues.push(issueOf("DUPLICATE_IN_REQUEST"));
     seenNumbers.add(t.tracking.compact);
     if (row.state !== "shipped") { out.issues.push(issueOf("NOT_SHIPPED")); continue; }
     const same = row.trackingNumber && compact(row.trackingNumber) === t.tracking.compact;
@@ -287,6 +364,7 @@ async function addTracking(db, { items, request_id: base, dry_run: dryRun = fals
     if (row.trackingNumber && !same && item.replace !== true) out.issues.push(issueOf("TRACKING_ALREADY_SET", { registered: row.trackingNumber }));
     if (ctx.instruction && !inInstruction(ctx.instruction, { row, product: item.product, byProduct: found.byProduct, tracking: t.tracking })) out.issues.push(issueOf("NOT_IN_INSTRUCTION"));
   }
+  checkPairs(plan, ctx);
   for (const p of plan) if (p.out.issues.length) p.out.outcome = "needs_confirmation";
   if (plan.some((p) => p.out.outcome === "needs_confirmation") || dryRun) return finish(plan.map((p) => p.out), dryRun);
 
@@ -296,10 +374,8 @@ async function addTracking(db, { items, request_id: base, dry_run: dryRun = fals
       const r = await of.addTrackingAndNotify(db, { orderId: p.row.id, requestId: itemKey(ctx, base, p.row.id), actor: ctx.actor, trackingNumber: p.tracking.number,
         method: p.item.method || null, replace: p.item.replace === true, notify: p.item.notify_customer !== false },
       { sendMail: ctx.sendMail, log: ctx.log, now: ctx.now, onMailFailed: ctx.onMailFailed });
-      const key = of.trackingKey(p.row.id, p.tracking.compact);
-      const stored = await mailState(db, key);
-      // The mail of the number: its own record when one was made; otherwise why none was sent.
-      const status = stored && !["with_shipped_mail_resend", "shipped_mail_pending", "not_requested"].includes(r.mailStatus) ? stored : r.mailStatus;
+      // The mail of the number: how its send went (sent / failed / …), or why none was sent (already, not_requested, …).
+      const status = r.replay && r.mailKey ? (await mailState(db, r.mailKey)) || r.mailStatus : r.mailStatus;
       Object.assign(p.out, { outcome: r.replay ? "added_before_same_request" : r.applied === false ? "unchanged" : r.previousTrackingNumber ? "corrected" : "added",
         method: r.method, previousTrackingNumber: r.previousTrackingNumber || null, mailStatus: status, mail: mailText(status),
         trackingUrl: notice.trackingUrl(p.tracking.compact) });
@@ -312,18 +388,28 @@ async function addTracking(db, { items, request_id: base, dry_run: dryRun = fals
 }
 
 // ---- 発送メール（失敗したもの）の再送 ---------------------------------------------------------------------------------
+// The order must be named, by its number, in the CEO's own words (as for shipping).
+function namedInWords(row, ctx) {
+  if (!ctx.instruction) return true;
+  return orderAt(ctx.instruction, tokensOf(ctx.instruction), { row }) >= 0;
+}
+const notNamed = () => ({ status: "NEEDS_CONFIRMATION", issues: [issueOf("NOT_IN_INSTRUCTION")] });
+
 async function resendShippingMail(db, { order }, ctx) {
+  needsInstruction(ctx);
   const rows = await loadOrders(db);
   const found = resolve(rows, { order }, () => false);
   if (found.issue) return { status: "NEEDS_CONFIRMATION", issues: [issueOf(found.issue, found.candidates ? { candidates: found.candidates } : {})] };
   const row = found.row;
+  if (!namedInWords(row, ctx)) return notNamed();
   try {
     const r = await of.resendOrderMail(db, { orderId: row.id }, { sendMail: ctx.sendMail, log: ctx.log });
     return { status: "DONE", ref: row.ref, mailKind: r.mail, mailStatus: r.mailStatus, mail: mailText(r.mailStatus) };
   } catch (error) {
     if (error.code !== "MAIL_NOT_FAILED") throw error;
     const shipped = await mailState(db, `order_${row.id}`);
-    const t = row.trackingNumber ? await mailState(db, of.trackingKey(row.id, compact(row.trackingNumber))) : null;
+    const key = (await db.collection(of.ORDERS).doc(row.id).get()).data()?.fulfillment?.trackingMailKey;
+    const t = key ? await mailState(db, key) : null;
     return { status: "NOT_RESENT", ref: row.ref, reason: "MAIL_NOT_FAILED", message: "再送できるのは送信に失敗したメールだけです（二重送信を防ぐため）。今の状態をそのまま伝えてください。",
       shippedMail: { status: shipped, text: mailText(shipped) }, trackingMail: t ? { status: t, text: mailText(t) } : null };
   }
@@ -333,11 +419,13 @@ async function resendShippingMail(db, { order }, ctx) {
 async function orderNotice(db, { order, kind = "both", action }, ctx) {
   if (!["checked", "resend"].includes(action) || !["admin", "customer", "both"].includes(kind)) fail("INVALID_ARGUMENTS");
   if (action === "resend" && !ctx.orderMails) fail("UNAVAILABLE");
+  needsInstruction(ctx);
   const om = require("./order-mails");
   const rows = await loadOrders(db);
   const found = resolve(rows, { order }, () => false);
   if (found.issue) return { status: "NEEDS_CONFIRMATION", issues: [issueOf(found.issue, found.candidates ? { candidates: found.candidates } : {})] };
   const row = found.row;
+  if (!namedInWords(row, ctx)) return notNamed();
   const kinds = kind === "both" ? om.KINDS : [kind];
   const results = [];
   for (const k of kinds) {
@@ -362,5 +450,5 @@ async function orderNotice(db, { order, kind = "both", action }, ctx) {
     note: "unchanged は、その通知の状態では操作できなかったものです（送信済み・確認済みなど。二重送信はしません）。status が今の状態です。" };
 }
 
-module.exports = { MAX_ITEMS, ISSUE_TEXT, MAIL_TEXT, CONFIRMABLE, ShopShippingError, orderKey, compact, words, resolve, inInstruction, loadOrders,
+module.exports = { MAX_ITEMS, ISSUE_TEXT, MAIL_TEXT, CONFIRMABLE, ShopShippingError, orderKey, compact, words, resolve, inInstruction, pairedAsSaid, confirmedBy, loadOrders,
   ship, addTracking, resendShippingMail, orderNotice };

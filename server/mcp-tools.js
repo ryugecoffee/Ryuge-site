@@ -129,7 +129,7 @@ const TOOLS = [
         method: str("配送方法：letterpack_light（レターパックライト）/ letterpack_plus（レターパックプラス）/ yupack（ゆうパック）/ clickpost（クリックポスト）/ intl_air_packet（国際エアパケット）",
           { enum: Object.keys(require("./shipping-notice").METHODS) }),
         tracking_number: str("追跡番号（お問い合わせ番号）。CEO が言ったとおり（ハイフン・全角可）", { maxLength: 40 }),
-        confirm_tracking: bool("追跡番号の確認（形が違う・別の注文と同じ番号）に CEO が「それで合っている」と答えたときだけ true"),
+        confirm_tracking: bool("追跡番号の確認（形が違う・別の注文と同じ番号）に CEO が「それで合っている」と答えたときだけ true（ceo_instruction には元の指示と CEO の確認の答えの両方をそのまま入れる）"),
       } } },
       ceo_instruction: str("CEO の指示の文（そのまま。注文番号か商品名と追跡番号を含む）", { maxLength: 2000 }),
     }, ["items", "ceo_instruction"], true) },
@@ -150,13 +150,15 @@ const TOOLS = [
       ceo_instruction: str("CEO の指示の文（そのまま）", { maxLength: 2000 }),
     }, ["items", "ceo_instruction"], true) },
   { name: "resend_shipping_mail", title: "発送メールの再送（送信失敗のみ）", write: true, shipping: true,
-    description: "送信に失敗した発送メール（または追跡番号のメール）を1回だけ再送します。送信済み・送信中・不明のメールは再送しません（状態を返します）。",
-    input: schema({ order: str("注文番号（R-から始まる8文字）", { maxLength: 40 }) }, ["order"], true) },
+    description: "送信に失敗した発送メール（または追跡番号のメール）を1回だけ再送します。送信済み・送信中・不明のメールは再送しません（状態を返します）。ceo_instruction（注文番号を含む CEO の指示の文）が必要です。",
+    input: schema({ order: str("注文番号（R-から始まる8文字）", { maxLength: 40 }),
+      ceo_instruction: str("CEO の指示の文（そのまま。注文番号を含む）", { maxLength: 2000 }) }, ["order", "ceo_instruction"], true) },
   { name: "order_notice", title: "注文の通知：確認済み・再送", write: true, shipping: true,
     description: "注文の通知（admin：店舗への新規注文メール、customer：お客様への注文確認メール）を、確認済みにする（checked：Gmail の送信済みにあった・別の方法で連絡した。メールは送りません）か、再送する（resend：送信失敗・不明・以前の方式のものだけ。1回）。" +
-      "get_orders の notices.needsCheck が対象です。どちらか CEO の指示に従ってください。",
+      "get_orders の notices.needsCheck が対象です。どちらか CEO の指示に従ってください。ceo_instruction（注文番号を含む CEO の指示の文）が必要です。",
     input: schema({ order: str("注文番号（R-から始まる8文字）", { maxLength: 40 }), action: str("checked / resend", { enum: ["checked", "resend"] }),
-      kind: str("admin / customer / both（省略：both）", { enum: ["admin", "customer", "both"] }) }, ["order", "action"], true) },
+      kind: str("admin / customer / both（省略：both）", { enum: ["admin", "customer", "both"] }),
+      ceo_instruction: str("CEO の指示の文（そのまま。注文番号を含む）", { maxLength: 2000 }) }, ["order", "action", "ceo_instruction"], true) },
 ];
 const BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 
