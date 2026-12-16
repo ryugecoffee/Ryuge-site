@@ -40,8 +40,17 @@
   ],
   "rewrites": [
     {
+      "source": "/merchant-feed.xml",
+      "destination": "/api/merchant-feed"
+    },
+    {
       "source": "/(.*)",
       "destination": "/app.html"
     }
-  ]
+  ],
+  "functions": {
+    "api/merchant-feed.js": {
+      "maxDuration": 60
+    }
+  }
 }

@@ -144,7 +144,9 @@ test("build-time HTML: one page per product and language, with its own head; eve
   // The build runs it, and Vercel sends every other address to app.html (the files above are served as they are).
   assert.match(read("vite.config.js"), /plugins: \[react\(\), prerenderPages\(\)\]/);
   const vercel = JSON.parse(read("vercel.json"));
-  assert.deepEqual(vercel.rewrites, [{ source: "/(.*)", destination: "/app.html" }]);
+  // The app's catch-all is the last rule; only fixed paths (the Merchant Center feed) come before it.
+  assert.deepEqual(vercel.rewrites.at(-1), { source: "/(.*)", destination: "/app.html" });
+  assert.ok(vercel.rewrites.slice(0, -1).every((r) => !/[(*:]/.test(r.source)), "no other pattern");
 });
 
 test("sitemap: every product page in three languages with alternates, generated from the product data", async () => {
