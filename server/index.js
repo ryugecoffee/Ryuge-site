@@ -561,6 +561,12 @@ if (INVENTORY_ENABLED) {
     } catch (error) {
       console.error("Order notices (approved resends) failed:", String(error?.message || "").slice(0, 120));
     }
+    // Orders the CEO had completed without any mail (server/order-completion.js APPROVED_COMPLETIONS), once, before the sweep.
+    try {
+      console.log("Order completions (approved, no mail):", JSON.stringify(await require("./order-completion").applyApprovedCompletions(db)));
+    } catch (error) {
+      console.error("Order completions (approved) failed:", String(error?.message || "").slice(0, 120));
+    }
     await orderMails.sweep({ findMissing: true });
     await orderMails.checkMail().catch((error) => console.error("Mail account check failed:", String(error?.message || "").slice(0, 120)));
   };

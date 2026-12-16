@@ -289,6 +289,8 @@ async function workList(db, { view = "open" } = {}, { now = Date.now() } = {}) {
       shippedAt: f.shippedAt ? toMs(f.shippedAt) : null, mail: state === "shipped" ? mails[`order_${o.id}`] || null : null,
       aimDay: nextDay(paidDay), shipBy, late: state !== "shipped" && !isEarlier(o) && Boolean(shipBy) && jstDay(now) > shipBy,
       blockers: blockers(o), warnings: warnings(o), notice: notices[o.id] || null,
+      // メールを送信せずに対応完了 (server/order-completion.js): when, by whom (no mail was sent).
+      completed: f.completedWithoutMail ? { at: toMs(f.completedWithoutMail.at), by: f.completedWithoutMail.by, source: f.completedWithoutMail.source || null } : null,
     };
   });
   const shown = rows.filter((r) => view === "all" || (!r.blockers.includes("EARLIER_ORDER")

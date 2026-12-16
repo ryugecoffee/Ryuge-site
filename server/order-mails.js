@@ -232,20 +232,32 @@ async function requestResend(db, { orderId, kind, actor }, now = Date.now()) {
 }
 
 // Mark as confirmed sent another way (e.g. found in Gmail's 送信済み, or sent by hand): no mail is sent.
+// An order with no record yet (2026-12-16: every order from before the records, "legacy", has none; that was refused as
+// UNKNOWN_ORDER) gets its record here, in the same transaction, as the sweep would make it — the mail asked for is checked,
+// and the other one is never made sendable by this: an order paid more than SWEEP_SEND_MS ago (or before the records)
+// gets "legacy" for it, as the sweep does; only a paid order that is truly unknown (no orders/{pi}) is UNKNOWN_ORDER.
 async function markChecked(db, { orderId, kind, actor }, now = Date.now()) {
   if (!ORDER_ID_RE.test(String(orderId || ""))) throw new OrderMailError("INVALID_ORDER");
   if (!KINDS.includes(kind)) throw new OrderMailError("INVALID_KIND");
   const ref = db.collection(MAILS).doc(orderId);
-  return db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    if (!snap.exists) throw new OrderMailError("UNKNOWN_ORDER", 404);
-    const rec = snap.data();
+  const orderRef = db.collection(ORDERS).doc(orderId);
+  const cutRef = db.collection(SETTINGS).doc("cutover");
+  return retrying(() => db.runTransaction(async (tx) => {
+    const [snap, orderSnap, cut] = await Promise.all([tx.get(ref), tx.get(orderRef), tx.get(cutRef)]);
+    let rec;
+    if (snap.exists) rec = snap.data();
+    else {
+      if (!orderSnap.exists) throw new OrderMailError("UNKNOWN_ORDER", 404);
+      const cutoverAt = cut.exists ? toMs(cut.data().at) : Infinity;
+      rec = initialRecord(orderId, orderSnap.data(), { source: "checked", now, cutoverAt: Math.max(cutoverAt, now - SWEEP_SEND_MS) });
+    }
     const m = rec[kind] || {};
     if (!NEEDS_STAFF.includes(m.status) && m.status !== "failed") throw new OrderMailError("MAIL_NOT_CHECKABLE", 409);
     const next = { ...rec, [kind]: { ...m, status: "checked", checkedBy: actor, checkedAt: new Date(now), checkedFrom: m.status, nextAt: null } };
-    tx.update(ref, { [kind]: next[kind], open: isOpen(next) });
-    return { orderId, kind, status: "checked" };
-  });
+    if (snap.exists) tx.update(ref, { [kind]: next[kind], open: isOpen(next) });
+    else tx.create(ref, { ...next, open: isOpen(next) });
+    return { orderId, kind, status: "checked", ...(snap.exists ? {} : { created: true }) };
+  }));
 }
 
 // Approved resends (APPROVED_RESENDS): the record made pending, once.
@@ -313,7 +325,7 @@ async function report(db, { now = Date.now(), days = REPORT_DAYS } = {}) {
       else if (status === "missing" || now - paidAt > OVERDUE_MS) problems.push(`${kind}_${status === "missing" ? "missing" : "late"}`);
     }
     return { orderId: o.id, ref: refOf(o.id), paidAt, livemode: o.livemode === true, amount: o.amount, paymentStatus: o.status,
-      shipped: o.fulfillment?.status === "shipped", admin: mailView(rec?.admin) || { status: admin }, customer: mailView(rec?.customer) || { status: customer }, problems };
+      shipped: o.fulfillment?.status === "shipped", completed: Boolean(o.fulfillment?.completedWithoutMail), admin: mailView(rec?.admin) || { status: admin }, customer: mailView(rec?.customer) || { status: customer }, problems };
   });
   const h = health.exists ? health.data() : null;
   return {

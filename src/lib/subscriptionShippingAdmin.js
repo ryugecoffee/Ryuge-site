@@ -67,6 +67,8 @@ export const shippingApi = {
   orderHold: (body) => request("POST", "/orders/hold", body),
   orderResume: (body) => request("POST", "/orders/resume", body),
   orderResendMail: (body) => request("POST", "/orders/resend-mail", body),
+  // メールを送信せずに対応完了 (server/order-completion.js): no mail to anyone.
+  orderCompleteWithoutMail: (body) => request("POST", "/orders/complete-without-mail", body),
   // Order notices (server/order-mails.js): the shop's mail and the customer's receipt for each order.
   orderNotices: () => request("GET", "/orders/notices"),
   orderNoticeResend: (body) => request("POST", "/orders/notices/resend", body),
@@ -101,7 +103,7 @@ export const SUBSCRIPTION_METHODS = ["letterpack_light", "letterpack_plus", "yup
 export const ORDER_METHODS = { domestic: ["letterpack_light", "letterpack_plus", "yupack", "clickpost"], international: ["intl_air_packet"] };
 // The customer's "shipped" mail (server/shipping-notice.js): sent once per parcel.
 export const MAIL_TEXT = { sent: "発送メール送信済み", sending: "発送メール送信中", failed: "発送メールを送れませんでした", skipped_test: "テスト注文のためメールなし",
-  no_email: "メールアドレスがないため送信なし", already: "発送メール処理済み" };
+  no_email: "メールアドレスがないため送信なし", already: "発送メール処理済み", not_requested: "メール送信なし（対応完了）" };
 // Order notices (server/order-mails.js).
 export const NOTICE_TEXT = { pending: "送信待ち", sending: "送信中", sent: "送信済み", failed: "送信失敗（自動で再送します）", gave_up: "再送を終了（要対応）",
   uncertain: "送信できたか不明（要確認）", legacy: "以前の方式・送信記録なし（要確認）", checked: "確認済み", skipped_test: "テスト注文のため送信なし",
@@ -137,7 +139,9 @@ export const ERROR_TEXT = {
   INVALID_SHIPPING_METHOD: "配送方法を選んでください。", MAIL_NOT_FAILED: "このメールは送信に失敗していないため、再送できません。",
   INVALID_ORDER: "注文が見つかりません。", UNKNOWN_ORDER: "注文が見つかりません。", INVALID_VIEW: "表示の切り替えができませんでした。",
   INVALID_REASON: "保留の理由を選んでください。", NOT_PREPARED: "発送準備中か発送済みの発送だけ、宛名を表示できます。",
-  REQUEST_ID_CONFLICT: "操作が重なりました。画面を更新してください。", INVALID_RANGE: "期間が正しくありません。",
+  REQUEST_ID_CONFLICT: "操作が重なりました。画面を更新してください。",
+  NOT_COMPLETABLE: "この注文は対応完了にできません（返金済み・未決済）。", MAIL_SENDING: "この注文のメールがちょうど送信中です。1分ほど待ってからもう一度お試しください。",
+  COMPLETION_FAILED: "対応完了にできませんでした。時間をおいてもう一度お試しください（同じ操作は二重に処理されません）。", INVALID_RANGE: "期間が正しくありません。",
   // A cancellation asked by email (server/coffee-subscription-email-cancel.js).
   NOT_VERIFIED: "契約が見つからないか、本人確認の内容が一致しません。お客様に登録したメールアドレス・郵便番号・電話番号の下4桁をご確認いただいてください。",
   INVALID_METHOD: "本人確認の方法を選んでください。",

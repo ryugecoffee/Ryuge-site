@@ -4,6 +4,9 @@ import {
   beanName, dayLabel, errorText, newRequestId, shippingApi,
 } from "../lib/subscriptionShippingAdmin";
 import { PHONE_MISSING, addressText } from "../lib/addressFormat";
+import CompleteWithoutMailButton from "./CompleteWithoutMailButton";
+
+const NOTICE_DONE = ["sent", "checked", "skipped_test", "no_email"];
 
 // Store orders (one-time purchases) on the shop's shipping page: 新規 → 発送準備中 → 発送済み (or 保留). Stock is not
 // touched here (it was settled when the order was paid). 発送済み mails the customer once (the server makes sure).
@@ -83,7 +86,8 @@ function Order({ o, onChanged, onSignedOut }) {
         <div><dt>お支払い</dt><dd>{yen(o.amount)}（送料 {yen(o.shipping)}）・{PAYMENT_TEXT[o.paymentStatus] || o.paymentStatus}{o.amountRefunded ? `（返金 ${yen(o.amountRefunded)}）` : ""}</dd></div>
         {o.status !== "shipped" && <div><dt>発送予定</dt><dd>目標 {dayLabel(o.aimDay)}・期限 {dayLabel(o.shipBy)}（3営業日）</dd></div>}
         {o.status === "held" && <div><dt>保留の理由</dt><dd>{ORDER_HOLD_TEXT[o.holdReason] || o.holdReason}</dd></div>}
-        {o.status === "shipped" && <div><dt>発送</dt><dd>{jstTime(o.shippedAt)}・{METHOD_TEXT[o.method] || o.method}{o.trackingNumber ? `・追跡番号 ${o.trackingNumber}` : ""}</dd></div>}
+        {o.status === "shipped" && !o.completed && <div><dt>発送</dt><dd>{jstTime(o.shippedAt)}・{METHOD_TEXT[o.method] || o.method}{o.trackingNumber ? `・追跡番号 ${o.trackingNumber}` : ""}</dd></div>}
+        {o.completed && <div><dt>対応完了</dt><dd>{jstTime(o.completed.at)}・メール送信なし{o.method ? `・${METHOD_TEXT[o.method] || o.method}` : "・配送方法 未登録"}{o.trackingNumber ? `・追跡番号 ${o.trackingNumber}` : ""}</dd></div>}
         {o.notice && <div><dt>注文の通知</dt><dd>店舗 {NOTICE_TEXT[o.notice.admin] || o.notice.admin}・お客様 {NOTICE_TEXT[o.notice.customer] || o.notice.customer}</dd></div>}
         {o.status === "shipped" && <div><dt>お客様へのメール</dt><dd>{MAIL_TEXT[o.mail] || "—"}</dd></div>}
       </dl>
@@ -128,6 +132,10 @@ function Order({ o, onChanged, onSignedOut }) {
       )}
       {!blocked && o.status === "held" && <button className="subm-secondary" type="button" disabled={state.busy} onClick={resume}>新規に戻す</button>}
       {o.status === "shipped" && o.mail === "failed" && <button className="subm-secondary" type="button" disabled={state.busy} onClick={resend}>発送メールを再送</button>}
+      {/* Already handled outside this page: closed with no mail to anyone (also an order from before this page). */}
+      {!o.completed && ["paid", "partially_refunded"].includes(o.paymentStatus)
+        && (o.status !== "shipped" || (o.notice && (!NOTICE_DONE.includes(o.notice.admin) || !NOTICE_DONE.includes(o.notice.customer))))
+        && <CompleteWithoutMailButton order={o} onDone={onChanged} onSignedOut={onSignedOut} />}
     </li>
   );
 }
@@ -153,7 +161,8 @@ export default function OrderShippingPanel({ onSignedOut }) {
 
   return (
     <section className="subm-card" aria-label="通常注文">
-      <p className="subm-note">決済済みの通常注文です。「発送済みにする」でお客様に発送メールが1回送られます（テスト注文には送られません）。在庫は決済時に処理済みのため、ここでは変わりません。目標はご注文の翌日、期限は3営業日です。</p>
+      <p className="subm-note">決済済みの通常注文です。「発送済みにする」でお客様に発送メールが1回送られます（テスト注文には送られません）。在庫は決済時に処理済みのため、ここでは変わりません。目標はご注文の翌日、期限は3営業日です。
+        すでに別の方法で対応済みの注文は「メールを送信せずに対応完了」で閉じられます（メールは送りません）。</p>
       <div className="subm-choices ship-filter">
         {Object.entries(VIEWS).map(([k, v]) => <button key={k} type="button" className={`subm-choice${view === k ? " active" : ""}`} onClick={() => setView(k)}>{v}</button>)}
         <button className="subm-secondary" type="button" disabled={loading} onClick={load}>{loading ? "読み込み中…" : "更新"}</button>
