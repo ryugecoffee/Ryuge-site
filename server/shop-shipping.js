@@ -97,7 +97,7 @@ async function loadOrders(db) {
     const o = d.data();
     const f = o.fulfillment || {};
     return { kind: "order", id: d.id, ref: of.ref(d.id), state: of.stateOf(o), blockers: of.blockers(o), method: f.method || null,
-      trackingNumber: f.trackingNumber || null, livemode: o.livemode === true,
+      trackingNumber: f.trackingNumber || null, livemode: o.livemode === true, completed: Boolean(f.completedWithoutMail),
       items: (o.items || []).map((i) => ({ id: i.id, name: names[i.id] || i.id, quantity: i.quantity })) };
   });
 }
@@ -337,7 +337,8 @@ async function addTracking(db, { items, request_id: base, dry_run: dryRun = fals
   if (!Array.isArray(items) || !items.length) fail("INVALID_ARGUMENTS");
   if (items.length > MAX_ITEMS) fail("TOO_MANY");
   const rows = await loadOrders(db);
-  const shippedWithout = (r) => r.state === "shipped" && !r.trackingNumber;
+  // An order completed without mail is never picked by a product name (its number must be said).
+  const shippedWithout = (r) => r.state === "shipped" && !r.trackingNumber && !r.completed;
   const plan = [];
   const seenNumbers = new Set();
   const seenTargets = new Set();

@@ -142,6 +142,9 @@ test("対応完了: no mail to anyone, no made-up method or tracking number, off
   assert.match(h.sent[0].text, new RegExp(of.ref(other)));
   await assert.rejects(of.resendOrderMail(db, { orderId: legacy }, { sendMail: h.sendMail }), { code: "MAIL_NOT_FAILED" });
   await assert.rejects(om.requestResend(db, { orderId: legacy, kind: "customer", actor: "staff:test" }, NOW), { code: "MAIL_NOT_RESENDABLE" });
+  // A tracking number found later is recorded, never mailed.
+  const t = await of.addTrackingAndNotify(db, { orderId: legacy, requestId: rid(), actor: "staff:test", trackingNumber: "1234-5678-9013" }, { sendMail: h.sendMail, now: NOW });
+  assert.deepEqual([t.trackingNumber, t.mailStatus], ["1234-5678-9013", "not_requested"]);
   assert.equal(h.sent.length, 1);
 });
 
@@ -183,6 +186,26 @@ test("a recent order's waiting notices are closed, not sent; a failed shipped ma
   assert.equal((await claim(shipped)).status, "not_requested");
   await assert.rejects(of.resendOrderMail(db, { orderId: shipped }, { sendMail: h.sendMail }), { code: "MAIL_NOT_FAILED" });
 
+  // Shipped with a tracking number whose mail failed: that mail is closed too and never resent.
+  const tracked = await paidOrder({ at: NOW - 3 * DAY });
+  await of.shipOrderAndNotify(db, { orderId: tracked, requestId: rid(), actor: "staff:test", method: "letterpack_light" }, { sendMail: h.sendMail, log: { error: () => {} }, now: NOW });
+  const before = h.sent.length;
+  await of.addTrackingAndNotify(db, { orderId: tracked, requestId: rid(), actor: "staff:test", trackingNumber: "1234-5678-9013" },
+    { sendMail: async () => { throw new Error("down"); }, log: { error: () => {} }, now: NOW });
+  const tkey = (await orderDoc(tracked)).fulfillment.trackingMailKey;
+  assert.equal((await db.collection(notice.MAILS).doc(tkey).get()).data().status, "failed");
+  await oc.completeWithoutMail(db, { orderId: tracked, requestId: rid(), actor: "staff:test" }, { now: NOW });
+  assert.equal((await db.collection(notice.MAILS).doc(tkey).get()).data().status, "not_requested");
+  await assert.rejects(of.resendOrderMail(db, { orderId: tracked }, { sendMail: h.sendMail }), { code: "MAIL_NOT_FAILED" });
+  assert.equal(h.sent.length, before);
+  // A shipped mail claim left "sending" by a stopped process: waits while recent, closed once it is stale.
+  const stuck = await paidOrder({ at: NOW - 3 * DAY });
+  await db.collection(notice.MAILS).doc(`order_${stuck}`).set({ kind: "order", orderId: stuck, status: "sending", createdAt: new Date(NOW - 60e3) });
+  await assert.rejects(oc.completeWithoutMail(db, { orderId: stuck, requestId: rid(), actor: "staff:test" }, { now: NOW }), { code: "MAIL_SENDING" });
+  const later = await oc.completeWithoutMail(db, { orderId: stuck, requestId: rid(), actor: "staff:test" }, { now: NOW + 20 * 60e3 });
+  assert.equal(later.applied, true);
+  assert.equal((await claim(stuck)).status, "not_requested");
+
   // Refunded: refused. A notice being handed over right now: refused (try again), nothing written.
   const refunded = await paidOrder();
   await db.collection(of.ORDERS).doc(refunded).update({ status: "refunded" });
@@ -205,6 +228,8 @@ test("the approved list after deploy: each order completed once by its number, a
     assert.equal((await orderDoc(id)).fulfillment.completedWithoutMail.source, "approved");
     assert.equal((await rec(id)).admin.status, "checked");
   }
+  const testOrder = await paidOrder({ livemode: false });
+  assert.deepEqual((await oc.applyApprovedCompletions(db, { now: NOW, list: [{ ref: of.ref(testOrder), note: "x" }] })).map((r) => r.reason), ["NOT_FOUND"], "test orders never");
   const second = await oc.applyApprovedCompletions(db, { now: NOW + 60e3, list });
   assert.ok(second.slice(0, 3).every((r) => r.applied === false));
   assert.equal((await oc.history(db)).length, 3);

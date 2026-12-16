@@ -39,6 +39,7 @@ const APPROVED_COMPLETIONS = Object.freeze([
 // The notice states that close without a mail. "sending" is a mail being handed over right now: refused (try again in a
 // minute), so a completion never claims a mail that is on its way.
 const CLOSEABLE = ["pending", "failed", "uncertain", "gave_up", "legacy"];
+const STALE_SENDING_MS = 15 * 60 * 1000;
 
 async function completeWithoutMail(db, { orderId, requestId, actor, note = "", method = null, source = "admin" }, { now = Date.now() } = {}) {
   if (!ORDER_ID_RE.test(String(orderId || ""))) fail("INVALID_ORDER");
@@ -69,6 +70,12 @@ async function completeWithoutMail(db, { orderId, requestId, actor, note = "", m
     if (order.status === "refunded") fail("NOT_COMPLETABLE", 409, ["REFUNDED"]);
     if (!["paid", "partially_refunded"].includes(order.status)) fail("NOT_COMPLETABLE", 409, ["NOT_PAID"]);
     const claim = await notice.readClaim(tx, db, `order_${orderId}`);
+    // The mail of a tracking number registered earlier (order-fulfillment addTracking), closed the same way.
+    const trackingKey = order.fulfillment?.trackingMailKey || null;
+    const trackingRef = trackingKey ? db.collection(notice.MAILS).doc(trackingKey) : null;
+    const trackingSnap = trackingRef ? await tx.get(trackingRef) : null;
+    const shippedRef = db.collection(notice.MAILS).doc(`order_${orderId}`);
+    const shippedSnap = claim.exists ? await tx.get(shippedRef) : null;
 
     // The order's notices: closed, never sent.
     const cutoverAt = cut.exists ? toMs(cut.data().at) : Infinity;
@@ -85,9 +92,13 @@ async function completeWithoutMail(db, { orderId, requestId, actor, note = "", m
     }
     nextRec.open = false;
 
-    // The shipped mail: none is ever sent for this order from now on (a failed one is not resent).
+    // The shipped mail (and a tracking mail): none is ever sent for this order from now on (a failed one is not resent).
+    // A shipped mail is handed over right after its claim; one still "sending" after STALE_SENDING_MS was cut off (the
+    // process stopped) and is closed as it is, otherwise the completion waits (MAIL_SENDING).
     const shippedMailBefore = claim.exists ? claim.status : null;
-    if (claim.exists && claim.status === "sending") fail("MAIL_SENDING", 409, ["shipped"]);
+    const stillSending = (snap) => snap?.exists && snap.data().status === "sending" && now - toMs(snap.data().retriedAt || snap.data().createdAt) < STALE_SENDING_MS;
+    if (stillSending(shippedSnap)) fail("MAIL_SENDING", 409, ["shipped"]);
+    if (stillSending(trackingSnap)) fail("MAIL_SENDING", 409, ["tracking"]);
 
     // ---- writes ----
     const f = order.fulfillment || {};
@@ -96,15 +107,17 @@ async function completeWithoutMail(db, { orderId, requestId, actor, note = "", m
     const completion = { by: actor, at: new Date(now), source, note: memo || null, from: before.fulfillment };
     const fulfillment = of.stateOf(order) === "shipped"
       ? { ...f, completedWithoutMail: completion, updatedAt: new Date(now), updatedBy: actor }
-      : { ...f, status: "shipped", method: m || f.method || null, trackingNumber: f.trackingNumber || null, shippedAt: f.shippedAt || null, shippedBy: actor,
+      : { ...f, status: "shipped", method: m || f.method || null, trackingNumber: f.trackingNumber || null, shippedAt: f.shippedAt || null,
         holdReason: null, completedWithoutMail: completion, updatedAt: new Date(now), updatedBy: actor };
     tx.update(orderRef, { fulfillment });
     if (mailSnap.exists) tx.update(mailsRef, { admin: nextRec.admin, customer: nextRec.customer, open: false });
     else tx.create(mailsRef, { ...nextRec, open: false });
+    const close = (snap) => ({ status: "not_requested", closedFrom: snap.data().status, closedAt: new Date(now), completedWithoutMail: true });
     if (!claim.exists) claim.create({ kind: "order", orderId, status: "not_requested", completedWithoutMail: true });
-    else if (claim.status === "failed") tx.update(db.collection(notice.MAILS).doc(`order_${orderId}`), { status: "not_requested", closedFrom: "failed", closedAt: new Date(now), completedWithoutMail: true });
+    else if (["failed", "sending"].includes(claim.status)) tx.update(shippedRef, close(shippedSnap));
+    if (trackingSnap?.exists && ["failed", "sending"].includes(trackingSnap.data().status)) tx.update(trackingRef, close(trackingSnap));
     const result = { orderId, ref, status: "completed", fulfillment: "shipped", method: fulfillment.method || null, trackingNumber: fulfillment.trackingNumber || null,
-      notices, shippedMail: claim.exists && claim.status !== "failed" ? claim.status : "not_requested", mailsSent: 0 };
+      notices, shippedMail: claim.exists && !["failed", "sending"].includes(claim.status) ? claim.status : "not_requested", mailsSent: 0 };
     tx.create(doneRef, { orderId, ref, actor, source, note: memo || null, requestId, at: new Date(now), before, after: { notices, shippedMail: result.shippedMail } });
     tx.create(opRef, { action: "complete_without_mail", orderId, print, actor, result, at: new Date(now) });
     return { ...result, applied: true };
@@ -117,7 +130,8 @@ async function applyApprovedCompletions(db, { now = Date.now(), list = APPROVED_
   const snaps = await db.collection(of.ORDERS).orderBy("paidAt", "desc").limit(500).get();
   const results = [];
   for (const item of list) {
-    const found = snaps.docs.filter((d) => of.ref(d.id) === item.ref);
+    // Live (production) orders only: the sandbox server never matches, and a test order can never be taken for one.
+    const found = snaps.docs.filter((d) => of.ref(d.id) === item.ref && d.data().livemode === true);
     if (found.length !== 1) { results.push({ ref: item.ref, applied: false, reason: found.length ? "AMBIGUOUS" : "NOT_FOUND" }); continue; }
     try {
       const r = await completeWithoutMail(db, { orderId: found[0].id, requestId: `approved-completion-${item.ref}`, actor: "approved:ceo-2026-12-16",

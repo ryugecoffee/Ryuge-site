@@ -29,7 +29,7 @@ test("nothing in the completion can send a mail: no sender, no mail module call,
 test("payments, sales and stock are never written by the completion", () => {
   const src = read("server", "order-completion.js");
   const writes = [...src.matchAll(/tx\.(update|create|set)\(([^,]+),/g)].map((m) => m[2].trim());
-  assert.deepEqual([...new Set(writes)].sort(), ["db.collection(notice.MAILS).doc(`order_${orderId}`)", "doneRef", "mailsRef", "opRef", "orderRef"].sort());
+  assert.deepEqual([...new Set(writes)].sort(), ["doneRef", "mailsRef", "opRef", "orderRef", "shippedRef", "trackingRef"].sort());
   // The order is written only in its fulfillment.
   assert.match(src, /tx\.update\(orderRef, \{ fulfillment \}\);/);
   assert.doesNotMatch(src, /inventory|stripe|"amount|status: "refunded"/i);
