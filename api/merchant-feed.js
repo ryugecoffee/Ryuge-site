@@ -16,21 +16,31 @@ const { PREFECTURES, domesticShipping } = shippingModule;
 // One item bought on its own, delivered to that prefecture: the fee checkout charges (server/quote.js uses the same function).
 const feeFor = (item, prefecture) => domesticShipping([{ quantity: 1, flatMail: CATALOG[item.id]?.flatMail === true }], prefecture).shipping;
 
-export async function readAvailability(fetchImpl = fetch) {
+export async function readAvailability(fetchImpl = fetch, { attempts = 2, timeoutMs = 20000 } = {}) {
   const ids = [...INVENTORY_MANAGED_SKUS];
   let status = 0;
   let body = null;
-  try {
-    // Render's free plan may be waking up: a longer wait than the store page's, then fail closed.
-    const res = await fetchImpl(`${PAYMENT_API_BASE}/inventory/availability?ids=${encodeURIComponent(ids.join(","))}`, { cache: "no-store", signal: AbortSignal.timeout(20000) });
-    status = res.status;
-    body = await res.json().catch(() => null);
-  } catch {
+  // Render's free plan may be waking up: a longer wait than the store page's, asked twice, then fail closed.
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
     status = 0;
+    body = null;
+    try {
+      const res = await fetchImpl(`${PAYMENT_API_BASE}/inventory/availability?ids=${encodeURIComponent(ids.join(","))}`, { cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
+      status = res.status;
+      body = await res.json().catch(() => null);
+    } catch {
+      status = 0;
+    }
+    if (status === 200 && body) break;
   }
   // Never fail open here: a feed is not checked by the server at checkout time.
   return { result: classifyAvailability(status, body, ids, { failOpen: false }), body };
 }
+
+// The server answered (its 非公開 and prices are known): a feed can be built, its stock fail-closed if incomplete.
+// No answer at all: no feed (503), so Merchant Center keeps what it last fetched instead of getting products the shop
+// hid or prices it changed.
+export const canBuild = (body) => Boolean(body && typeof body === "object" && body.productSettings && typeof body.productSettings === "object");
 
 export default async function handler(req, res) {
   if (req.method !== "GET" && req.method !== "HEAD") {
@@ -38,6 +48,11 @@ export default async function handler(req, res) {
     return res.status(405).end();
   }
   const { result, body } = await readAvailability();
+  if (!canBuild(body)) {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Retry-After", "300");
+    return res.status(503).send("STOCK_UNAVAILABLE");
+  }
   let xml;
   try {
     xml = buildFeed({ result, body, catalog: CATALOG, prefectures: PREFECTURES, feeFor });

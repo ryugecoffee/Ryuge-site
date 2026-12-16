@@ -47,5 +47,10 @@
       "source": "/(.*)",
       "destination": "/app.html"
     }
-  ]
+  ],
+  "functions": {
+    "api/merchant-feed.js": {
+      "maxDuration": 60
+    }
+  }
 }

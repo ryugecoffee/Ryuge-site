@@ -25,16 +25,20 @@ const esc = (s) => xmlChars(String(s ?? "")).replace(/&/g, "&amp;").replace(/</g
 
 // The store state of each product from the payment server's answer (classifyAvailability's result + its body).
 // Only "enabled" (a complete answer) can make a product available.
+// The CEO's 非公開 and prices are applied whenever the answer carries them, even when its stock part is incomplete.
 export function stockState(result, body) {
-  if (result?.kind !== "enabled") return { known: false, settings: {}, stateOf: () => "checking" };
+  if (result?.kind !== "enabled") return { known: false, settings: cleanProductSettings(body?.productSettings), stateOf: () => "checking" };
   const saleStatuses = body?.saleStatuses && typeof body.saleStatuses === "object" ? body.saleStatuses : null;
   const state = { mode: "enabled", quantities: result.quantities, saleStatuses };
   return { known: true, settings: cleanProductSettings(body?.productSettings), stateOf: (item) => stockStatusOf(item, state) };
 }
 
 // in_stock only when the store sells it now (and the server's catalogue sells it); anything else out_of_stock.
+// A product under sale control (販売中・売り切れ・COMING SOON set by staff, server/sale-status.js) is "not for sale" in the
+// catalogue's own data; its status in the answer decides (stockStatusOf), as on the store page.
 export function availabilityOf(item, stateOf, catalog) {
-  if (catalog && catalog[item.id]?.availableForSale === false) return "out_of_stock";
+  const c = catalog && catalog[item.id];
+  if (c && c.availableForSale === false && !c.saleControl) return "out_of_stock";
   const s = stateOf(item);
   return s === "available" || s === "unmanaged" ? "in_stock" : "out_of_stock";
 }

@@ -64,7 +64,7 @@ test("stock: sold out, COMING SOON and items the server does not sell are out_of
   assert.equal(by["enma-jimma"].availability, "out_of_stock", "0 bags");
   assert.equal(by["enma-quequesques"].availability, "in_stock");
   assert.equal(by["enma-panama-talamancas-geisha"].availability, "out_of_stock", "COMING SOON");
-  assert.equal(by["enma-kenya-kirinyaga-markia"].availability, CATALOG["enma-kenya-kirinyaga-markia"].availableForSale === false ? "out_of_stock" : "in_stock", "the server's catalogue decides");
+  assert.equal(by["enma-kenya-kirinyaga-markia"].availability, "in_stock", "put on sale by staff (sale control): the answer decides, as on the store page");
   assert.equal(by["enma-andes-blue"].availability, "out_of_stock", "isSoldOut in the product data");
   assert.equal(by[FEATURED_COFFEE.sku].availability, "in_stock");
   assert.equal(by["enma-karamo"], undefined, "非公開 is not in the feed");
@@ -73,26 +73,45 @@ test("stock: sold out, COMING SOON and items the server does not sell are out_of
   const { availabilityOf } = await load("src", "lib", "merchantFeed.js");
   assert.equal(availabilityOf({ id: "x" }, () => "available", { x: { availableForSale: false } }), "out_of_stock");
   assert.equal(availabilityOf({ id: "x" }, () => "available", {}), "in_stock");
+  assert.equal(availabilityOf({ id: "x" }, () => "available", { x: { availableForSale: false, saleControl: { defaultStatus: "coming_soon" } } }), "in_stock");
+  assert.equal(availabilityOf({ id: "x" }, () => "comingSoon", { x: { availableForSale: false, saleControl: { defaultStatus: "coming_soon" } } }), "out_of_stock");
+  // Products the server's catalogue never sells stay out of stock even with bags counted.
+  const amarelo = await feed(await answer({ productSettings: {} }));
+  assert.equal(Object.fromEntries(items(amarelo).map((i) => [i.id, i]))["enma-amarelo-bourbon"]?.availability ?? "out_of_stock", "out_of_stock");
   for (const s of ["soldOut", "comingSoon", "checking"]) assert.equal(availabilityOf({ id: "x" }, () => s, {}), "out_of_stock", s);
 });
 
-test("no complete answer from the payment server: every product out_of_stock, never in stock", async () => {
-  const { readAvailability } = await load("api", "merchant-feed.js");
-  const cases = [
+test("no complete answer from the payment server: never in stock; no answer at all: no feed (503)", async () => {
+  const { readAvailability, canBuild } = await load("api", "merchant-feed.js");
+  const fast = { timeoutMs: 1000 };
+  // No answer (network, 5xx, 404, unreadable): nothing can be built (非公開 and prices unknown).
+  for (const [n, fetchImpl] of [
     async () => { throw new Error("network"); },
     async () => ({ status: 503, json: async () => ({}) }),
     async () => ({ status: 404, json: async () => ({}) }),
-    async () => ({ status: 200, json: async () => ({ enabled: false }) }),
-    async () => ({ status: 200, json: async () => ({ enabled: true, quantities: { "enma-jimma": 3 } }) }), // incomplete
     async () => ({ status: 200, json: async () => { throw new Error("bad json"); } }),
-  ];
-  for (const [n, fetchImpl] of cases.entries()) {
-    const a = await readAvailability(fetchImpl);
+  ].entries()) {
+    const a = await readAvailability(fetchImpl, fast);
     assert.notEqual(a.result.kind, "enabled", `case ${n}`);
-    const list = items(await feed(a));
-    assert.ok(list.length > 5, `case ${n}: the products stay listed`);
-    assert.ok(list.every((i) => i.availability === "out_of_stock"), `case ${n}: all out_of_stock`);
+    assert.equal(canBuild(a.body), false, `case ${n}`);
   }
+  // An answer whose stock part is off or incomplete: the feed is built with 非公開 applied, every product out_of_stock.
+  for (const [n, body] of [
+    { enabled: false, productSettings: { "enma-karamo": { hidden: true } } },
+    { enabled: true, quantities: { "enma-jimma": 3 }, productSettings: { "enma-karamo": { hidden: true } } },
+  ].entries()) {
+    const a = await readAvailability(async () => ({ status: 200, json: async () => body }), fast);
+    assert.notEqual(a.result.kind, "enabled", `incomplete ${n}`);
+    assert.equal(canBuild(a.body), true);
+    const list = items(await feed(a));
+    assert.ok(list.length > 5, `incomplete ${n}: the products stay listed`);
+    assert.ok(list.every((i) => i.availability === "out_of_stock"), `incomplete ${n}: all out_of_stock`);
+    assert.ok(!list.some((i) => i.id === "enma-karamo"), `incomplete ${n}: 非公開 still left out`);
+  }
+  // A sleeping server is asked twice before giving up.
+  let calls = 0;
+  const second = await readAvailability(async () => { calls += 1; if (calls === 1) throw new Error("cold"); return { status: 200, json: async () => (await answer()).body }; }, fast);
+  assert.deepEqual([calls, second.result.kind], [2, "enabled"]);
   // A complete answer is read as the store page reads it.
   const ok = await readAvailability(async () => ({ status: 200, json: async () => (await answer()).body }));
   assert.equal(ok.result.kind, "enabled");
@@ -122,6 +141,7 @@ test("served at /merchant-feed.xml as XML, before the app's catch-all; cached br
   const vercel = JSON.parse(read("vercel.json"));
   assert.deepEqual(vercel.rewrites[0], { source: "/merchant-feed.xml", destination: "/api/merchant-feed" });
   assert.equal(vercel.rewrites.at(-1).source, "/(.*)");
+  assert.equal(vercel.functions["api/merchant-feed.js"].maxDuration, 60, "time for two asks of a waking server");
   const { FEED_PATH } = await load("src", "lib", "merchantFeed.js");
   assert.equal(FEED_PATH, "/merchant-feed.xml");
   // The handler, with the payment server unreachable.
@@ -134,11 +154,17 @@ test("served at /merchant-feed.xml as XML, before the app's catch-all; cached br
     let sent = "";
     const res = { setHeader: (k, v) => { headers[k] = v; return res; }, status: (s) => { status = s; return res; }, send: (b) => { sent = b; return res; }, end: () => res };
     await handler({ method: "GET" }, res);
+    assert.equal(status, 503, "no answer: no feed, Merchant Center keeps its last fetch");
+    assert.equal(headers["Cache-Control"], "no-store");
+    assert.doesNotMatch(sent, /<item>/);
+    // An answer with stock off: a feed, everything out_of_stock, cached one minute.
+    global.fetch = async () => ({ status: 200, json: async () => ({ enabled: false, productSettings: {} }) });
+    await handler({ method: "GET" }, res);
     assert.equal(status, 200);
     assert.equal(headers["Content-Type"], "application/xml; charset=utf-8");
     assert.equal(headers["X-Feed-Stock"], "unknown-all-out-of-stock");
     assert.equal(headers["Cache-Control"], "public, s-maxage=60");
-    assert.ok(items(sent).every((i) => i.availability === "out_of_stock"));
+    assert.ok(items(sent).length > 5 && items(sent).every((i) => i.availability === "out_of_stock"));
     await handler({ method: "POST" }, res);
     assert.equal(status, 405);
   } finally {
