@@ -154,6 +154,17 @@ on:
       - 'src/lib/shopAdmin.js'
       - 'src/lib/beanAdmin.js'
       - 'docs/bean-inventory.md'
+      # 商品ごとの URL・SEO（ja/en/es）・白いヘッダーと和紙の商品一覧 (2026-12-16)
+      - 'src/lib/productRoutes.js'
+      - 'src/lib/productSeo.js'
+      - 'src/storefront.css'
+      - 'src/main.jsx'
+      - 'src/components/ScrollToTop.jsx'
+      - 'scripts/prerender.mjs'
+      - 'scripts/sitemap.mjs'
+      - 'vite.config.js'
+      - 'server/product-pages.test.js'
+      - 'server/store-cards.test.js'
 permissions:
   contents: read
 jobs:
@@ -230,6 +241,7 @@ jobs:
           server/bean-stock.js server/bean-ops.js server/bean-report.js server/bean-registry.js server/shop-passkey.js server/approved-bean-records.js server/admin-products.js
           server/product-settings.js server/mcp-oauth.js server/mcp-server.js server/mcp-tools.js server/shop-shipping.js src/pages/AdminConnectPage.jsx src/lib/productSettings.js
           src/components/admin src/lib/shopAdmin.js src/lib/beanAdmin.js src/lib/subscriptionShippingAdmin.js
+          src/lib/productRoutes.js src/lib/productSeo.js src/components/ScrollToTop.jsx scripts/prerender.mjs scripts/sitemap.mjs vite.config.js
           server/*.test.js
       - name: Build site preview
         run: npm run build
@@ -266,3 +278,8 @@ jobs:
       # 発送をチャットで完結 (2026-12-05, server/shop-shipping.js): its own step, so the lists above stay as they are.
       - name: Unit tests (shipping from the chat)
         run: node --test server/shop-shipping.test.js
+      # 商品ごとの URL・SEO・静的 HTML・サイトマップ・ストアの新レイアウト (2026-12-16): its own step.
+      - name: Unit tests (product pages and SEO)
+        run: node --test server/product-pages.test.js
+      - name: Build output has every product page
+        run: test -f dist/app.html && test -f dist/products/enma-karamo/index.html && test -f dist/en/products/enma-karamo/index.html && test -f dist/es/index.html

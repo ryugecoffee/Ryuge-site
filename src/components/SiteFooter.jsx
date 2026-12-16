@@ -91,6 +91,9 @@ export default function SiteFooter({ lang }) {
           </div>
         </div>
 
+        {/* The former top page's words (2026-12-16: moved here from the photograph at the top). */}
+        <p className="footer-motto" lang="en">Another Day, Another Coffee</p>
+
         <div className="footer-bottom">
           <p>© 2024 Ryuge Coffee / 株式会社龍華</p>
         </div>

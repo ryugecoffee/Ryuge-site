@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 // Draft inventory PR preview must never call the production payment API.
 import { PAYMENT_API_BASE, classifyAvailability } from "../lib/paymentEnv";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import SiteFooter from "../components/SiteFooter";
 import BeanConcierge from "../components/BeanConcierge";
 import StoreStory from "../components/StoreStory";
@@ -19,45 +19,40 @@ const ROAST_TO_ORDER_NOTICE = {
 };
 import { updateProductJsonLd } from "../lib/seo";
 import { trackViewItem } from "../lib/analytics";
+import { homePath, productPath, productUrlId, resolveProduct } from "../lib/productRoutes";
+import { HOME_TEXT, productName } from "../lib/productSeo";
 
-// The top of the store page (/ and /products): the photograph and words of the former top page, then the products.
+// The top of the store page (/ and /products): the Enma photograph with the shop's heading (2026-12-16: half the
+// former height, so the products show at once on a phone; "Another Day, Another Coffee" moved to the footer), then the
+// products. The heading and sub-heading are the same words as the page title (src/lib/productSeo.js HOME_TEXT).
 const PAGE_TEXT = {
   ja: {
-    heroEyebrow: "鎌倉の静けさを、一杯の中へ",
-    heroTitle: "Another Day,\nAnother Coffee",
-    heroText: "静けさ、余白、質感。ただ、そこにある一杯",
     jumpLabel: "商品のご案内",
     jumpCoffee: "珈琲豆",
-    jumpTea: "木函",
+    jumpTea: "日本茶",
     jumpOriori: "折々",
     jumpSubscription: "定期便",
-    jumpShop: "店舗",
+    jumpShop: "店舗案内",
     bannerLead: "華やかさは、香りだけではない",
     bannerTitle: "余韻である",
   },
   en: {
-    heroEyebrow: "Stillness of Kamakura, within a cup.",
-    heroTitle: "Another Day,\nAnother Coffee",
-    heroText: "Stillness, space, texture. A cup that simply exists.",
     jumpLabel: "Shop by category",
     jumpCoffee: "Coffee",
-    jumpTea: "Mokkan",
+    jumpTea: "Japanese Tea",
     jumpOriori: "Oriori",
     jumpSubscription: "Subscription",
-    jumpShop: "Shop",
+    jumpShop: "Our Shop",
     bannerLead: "Brightness is not just aroma",
     bannerTitle: "It lingers",
   },
   es: {
-    heroEyebrow: "La quietud de Kamakura, dentro de una taza.",
-    heroTitle: "Another Day,\nAnother Coffee",
-    heroText: "Quietud, espacio, textura. Una taza que simplemente existe.",
     jumpLabel: "Categorías",
     jumpCoffee: "Café",
-    jumpTea: "Mokkan",
+    jumpTea: "Té japonés",
     jumpOriori: "Oriori",
     jumpSubscription: "Suscripción",
-    jumpShop: "Tienda",
+    jumpShop: "La tienda",
     bannerLead: "No es solo aroma",
     bannerTitle: "Permanece",
   },
@@ -92,7 +87,7 @@ const COMING_SOON_TEXT = {
 
 export default function ProductsPage({ lang }) {
   const location = useLocation();
-  const { setItem } = useCart();
+  const { setItem, isCartOpen } = useCart();
   const page = PAGE_TEXT[lang] || PAGE_TEXT.ja;
   const sectionText = PRODUCT_SECTIONS[lang] || PRODUCT_SECTIONS.ja;
   const labels = sectionText.specLabels;
@@ -105,8 +100,13 @@ export default function ProductsPage({ lang }) {
   const listedEnma = products.enma.filter((item) => !item.hidden);
   // Bag series items still listed on their own (the coffee bag moved to Enma; the tea bag is hidden for now).
   const listedBags = (products.bag || []).filter((item) => !item.hidden);
+  // 折々: a product the CEO hid (productSettings) is not listed, as in the other sections.
+  const listedOriori = products.oriori.filter((item) => !item.hidden);
 
-  const [activeItemId, setActiveItemId] = useState(null);
+  // The product panel follows the address (/products/<id>, /en/products/<id>, /es/products/<id>; src/lib/productRoutes.js):
+  // a card is a link to its product's address, and closing the panel goes back to the list.
+  const { slug } = useParams();
+  const navigate = useNavigate();
   const [showEnmaHeading, setShowEnmaHeading] = useState(false);
   const [simpleQuantity, setSimpleQuantity] = useState(1);
   const [showWoodboxHeading, setShowWoodboxHeading] = useState(false);
@@ -181,10 +181,22 @@ export default function ProductsPage({ lang }) {
   const enmaSectionRef = useRef(null);
   const woodboxSectionRef = useRef(null);
 
-  const activeItem =
-    [...products.enma, ...activeWoodbox, ...listedBags, ...products.oriori].find(
-      (item) => item.id === activeItemId
-    ) || null;
+  const activeItem = slug ? resolveProduct(slug, products) : null;
+  const itemPath = (item) => productPath(productUrlId(item), lang);
+  // Back to the list: the way the customer came (the list stays where it was), or the store page when the product's
+  // address was opened directly.
+  const closeItem = () => {
+    if (location.state?.fromList && window.history.length > 1) navigate(-1);
+    else navigate(homePath(lang));
+  };
+  const openItem = (item) => navigate(itemPath(item), { state: { fromList: true } });
+
+  // GA4 view_item: every product panel shown, from a card or from its own address.
+  const viewedId = activeItem?.id;
+  useEffect(() => {
+    if (activeItem) trackViewItem(activeItem);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewedId]);
 
   useEffect(() => {
     if (activeItem && activeItem.id !== "oriori-bag") {
@@ -192,28 +204,27 @@ export default function ProductsPage({ lang }) {
     }
   }, [activeItem]);
 
+  // #enma, #woodbox… (the header menu, old links and QR codes): scroll to the section. Opening and closing a product
+  // panel keeps the list where it is (src/components/ScrollToTop.jsx).
   useEffect(() => {
     const hash = location.hash;
-    if (hash) {
-      const id = hash.replace("#", "");
-      const target = document.getElementById(id);
-      if (target) {
-        setTimeout(() => {
-          target.scrollIntoView({ behavior: "smooth", block: "start" });
-        }, 50);
-      }
-    } else {
-      window.scrollTo(0, 0);
+    if (!hash || slug) return;
+    const target = document.getElementById(hash.replace("#", ""));
+    if (target) {
+      setTimeout(() => {
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 50);
     }
-  }, [location]);
+  }, [location.key, location.hash, slug]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key === "Escape") setActiveItemId(null);
+      // The cart drawer, when open over the panel, closes first (SiteLayout).
+      if (e.key === "Escape" && activeItem && !isCartOpen) closeItem();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  });
 
   useEffect(() => {
     document.body.style.overflow = activeItem ? "hidden" : "";
@@ -279,12 +290,11 @@ export default function ProductsPage({ lang }) {
       <main className="products-showcase-page">
         {/* The former top page's photograph, kept short so the coffee shows after a little scrolling. */}
         <section className="store-hero">
-          <img src="/images/hero.jpg" alt="" className="store-hero-image" />
+          <img src="/images/hero.jpg" alt={lang === "ja" ? "鎌倉・円応寺の閻魔像" : lang === "es" ? "La estatua de Enma del templo Ennoji, Kamakura" : "The Enma statue of Ennoji Temple, Kamakura"} className="store-hero-image" fetchPriority="high" />
           <div className="store-hero-overlay" />
           <div className="store-hero-copy">
-            <p className="store-hero-eyebrow">{page.heroEyebrow}</p>
-            <h1 className="store-hero-title">{page.heroTitle}</h1>
-            <p className="store-hero-text">{page.heroText}</p>
+            <h1 className="store-hero-title">{(HOME_TEXT[lang] || HOME_TEXT.ja).heading}</h1>
+            <p className="store-hero-text">{(HOME_TEXT[lang] || HOME_TEXT.ja).subheading}</p>
             <nav className="store-jump" aria-label={page.jumpLabel}>
               <a href="#enma">{page.jumpCoffee}</a>
               {activeWoodbox.length > 0 && <a href="#woodbox">{page.jumpTea}</a>}
@@ -308,13 +318,14 @@ export default function ProductsPage({ lang }) {
 
           <div className="products-enma-grid">
             {listedEnma.map((item) => (
-              <article
+              <Link
                 key={item.id}
+                to={itemPath(item)}
+                state={{ fromList: true }}
                 className="products-enma-static-card enma-product-card"
-                onClick={() => { setActiveItemId(item.id); trackViewItem(item); }}
               >
                 <div className="enma-card-photo">
-                  <img src={item.image} alt="" />
+                  <img src={item.image} alt={productName(item, lang)} loading="lazy" />
                   {/* The one recommendation: 「今、飲んでほしい珈琲」, on the featured product only (productData.js). */}
                   {item.featuredFrom && item.promotion?.active && (
                     <span className="enma-promotion-ribbon">{item.promotion.label?.[lang] || item.promotion.label?.ja}</span>
@@ -353,7 +364,7 @@ export default function ProductsPage({ lang }) {
                   {item.roast?.[lang] && <p className="enma-card-roast">{item.roast[lang]}{loc(item.roastPlanned, lang)}</p>}
                   {item.flavorNotes?.[lang] && <p className="enma-card-flavors">{item.flavorNotes[lang].join(" · ")}</p>}
                 </div>
-              </article>
+              </Link>
             ))}
           </div>
         </section>
@@ -387,13 +398,14 @@ export default function ProductsPage({ lang }) {
           {/* Tea: the photo, then the information below it (as the coffee cards), so nothing sits on the photo. */}
           <div className="products-woodbox-grid">
             {activeWoodbox.map((item) => (
-              <article
+              <Link
                 key={item.id}
+                to={itemPath(item)}
+                state={{ fromList: true }}
                 className="woodbox-product-card"
-                onClick={() => { setActiveItemId(item.id); trackViewItem(item); }}
               >
                 <div className="woodbox-card-photo">
-                  <img src={item.image} alt="" />
+                  <img src={item.image} alt={productName(item, lang)} loading="lazy" />
                   {item.isSoldOut && (
                     <span className="product-soldout-badge">
                       {SOLD_OUT_TEXT[lang]}
@@ -411,7 +423,7 @@ export default function ProductsPage({ lang }) {
                   {item.price && <p className="woodbox-card-price">{item.price}</p>}
                   <p className="woodbox-card-summary">{item.summary?.[lang]}</p>
                 </div>
-              </article>
+              </Link>
             ))}
           </div>
         </section>
@@ -425,13 +437,14 @@ export default function ProductsPage({ lang }) {
           </div>
 
           <div className="oriori-services-grid">
-            {[...listedBags, ...products.oriori].map((item) => (
-              <article
+            {[...listedBags, ...listedOriori].map((item) => (
+              <Link
                 key={item.id}
+                to={itemPath(item)}
+                state={{ fromList: true }}
                 className={`oriori-service-card ${item.subscription ? "is-featured" : ""}`}
-                onClick={() => { setActiveItemId(item.id); trackViewItem(item); }}
               >
-                <img src={item.image} alt="" />
+                <img src={item.image} alt={productName(item, lang)} loading="lazy" />
                 {item.comingSoon && (
                   <span className="product-soldout-badge">
                     {COMING_SOON_TEXT[lang]}
@@ -451,7 +464,7 @@ export default function ProductsPage({ lang }) {
                     </p>
                   )}
                 </div>
-              </article>
+              </Link>
             ))}
           </div>
         </section>
@@ -459,13 +472,12 @@ export default function ProductsPage({ lang }) {
         <StoreStory lang={lang} onOpenSubscription={() => {
           const subscription = products.oriori.find((item) => item.id === "oriori-subscription");
           if (!subscription) return;
-          setActiveItemId(subscription.id);
-          trackViewItem(subscription);
+          openItem(subscription);
         }} />
       </main>
 
       {activeItem && (
-        <div className="modal-backdrop" onClick={() => setActiveItemId(null)}>
+        <div className="modal-backdrop" onClick={closeItem}>
           <div
             className="modal modal-premium"
             onClick={(e) => e.stopPropagation()}
@@ -474,14 +486,14 @@ export default function ProductsPage({ lang }) {
               type="button"
               className="modal-close-safe"
               aria-label={detailText.close}
-              onClick={() => setActiveItemId(null)}
+              onClick={closeItem}
             >
               {detailText.back}
             </button>
 
             <div className="modal-image modal-image-premium">
               {activeItem?.image && (
-  <img src={activeItem.image} alt="" />
+  <img src={activeItem.image} alt={productName(activeItem, lang)} />
 )}
             </div>
 
@@ -573,9 +585,9 @@ export default function ProductsPage({ lang }) {
                         {activeItem.featuredFrom && activeItem.promotion?.active && (
                           <span className="product-detail-promo">{loc(activeItem.promotion.label, lang)}</span>
                         )}
-                        <h3 className="modal-product-title modal-title-animate" style={{ whiteSpace: "pre-line" }}>
+                        <h2 className="modal-product-title modal-title-animate" style={{ whiteSpace: "pre-line" }}>
                           {loc(activeItem.modalTitle, lang) || loc(activeItem.title, lang)}
-                        </h3>
+                        </h2>
                         <p className="product-detail-meta">
                           {activeItem.weight && <span>{loc(activeItem.weight, lang)}</span>}
                           {activeItem.price && <span className="product-detail-price">{activeItem.price}</span>}
@@ -689,7 +701,7 @@ export default function ProductsPage({ lang }) {
                               Math.min(simpleQuantity, maxQuantity(activeItem))
                             );
 
-                            setActiveItemId(null);
+                            closeItem();
                           }}
                         >
                           {detailText.addToCart}

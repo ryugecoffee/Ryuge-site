@@ -79,7 +79,8 @@ test("the coffee bag is listed with the Enma beans; the hojicha bag is hidden bu
   assert.equal(PRODUCT_DATA.bag.filter((p) => !p.hidden).length, 0, "no bag series left to show");
   const page = fs.readFileSync(path.join(__dirname, "..", "src", "pages", "ProductsPage.jsx"), "utf8");
   assert.match(page, /const listedBags = \(products\.bag \|\| \[\]\)\.filter\(\(item\) => !item\.hidden\);/);
-  assert.match(page, /\[\.\.\.listedBags, \.\.\.products\.oriori\]\.map/);
+  assert.match(page, /\[\.\.\.listedBags, \.\.\.listedOriori\]\.map/);
+  assert.match(page, /const listedOriori = products\.oriori\.filter\(\(item\) => !item\.hidden\);/);
   const concierge = fs.readFileSync(path.join(__dirname, "..", "api", "coffee-concierge.js"), "utf8");
   assert.match(concierge, /\(PRODUCT_DATA\.bag \|\| \[\]\)\.filter\(\(p\) => !p\.hidden\)/, "the concierge does not offer it");
 });

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { PAYMENT_API_BASE } from "./lib/paymentEnv";
-import { Routes, Route, useLocation } from "react-router-dom";
+import { Routes, Route, useLocation, useNavigate } from "react-router-dom";
 import SiteLayout from "./components/SiteLayout";
 import CartExpiryNotice from "./components/CartExpiryNotice";
 import LegalNotice from "./pages/LegalNotice";
@@ -18,7 +18,8 @@ import SubscriptionManagePage from "./pages/SubscriptionManagePage";
 import SubscriptionShippingAdminPage from "./pages/SubscriptionShippingAdminPage";
 import AdminConnectPage from "./pages/AdminConnectPage";
 import { pageview } from "./lib/analytics";
-import { updatePageMeta, injectProductJsonLd } from "./lib/seo";
+import { updatePageMeta } from "./lib/seo";
+import { prefixLang, isStorePath, localizedPath, BOT_PATTERN } from "./lib/productRoutes";
 
 import ScrollToTop from "./components/ScrollToTop";
 
@@ -81,7 +82,13 @@ export default function App() {
   const location = useLocation();
   const isAdmin = location.pathname === "/admin" || location.pathname.startsWith("/admin/");
 
-  const [lang, setLang] = useState(() => {
+  const navigate = useNavigate();
+  const [lang, setLangState] = useState(() => {
+    // /en/… and /es/… name their language (product pages and the store page, 2026-12-16).
+    const fromPath = prefixLang(location.pathname);
+    if (fromPath) return fromPath;
+    // Crawlers read the Japanese addresses in Japanese (the address's language), whatever their browser says.
+    if (BOT_PATTERN.test(navigator.userAgent || "")) return "ja";
     const saved = localStorage.getItem("site-lang");
     if (saved) return saved;
     // 初回訪問時はブラウザ言語で自動判定(お土産で豆を受け取った海外の方向け)
@@ -91,18 +98,39 @@ export default function App() {
     return "ja";
   });
 
+  // An address with a language (/en, /es/products/…) shows that language, also when reached by the back button.
+  const pathLang = prefixLang(location.pathname);
+  useEffect(() => {
+    if (pathLang) setLangState(pathLang);
+  }, [pathLang]);
+
+  // The language switch: on the store page and product pages, the same page's address in that language; elsewhere,
+  // the same address.
+  const setLang = (next) => {
+    setLangState(next);
+    if (isStorePath(location.pathname)) {
+      const target = localizedPath(location.pathname, next);
+      if (target !== location.pathname) navigate(target + location.search + location.hash, { replace: true, state: location.state });
+    }
+  };
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+
+  // location.key: a new page view; the head (title, canonical, structured data) follows the address.
   useEffect(() => {
     pageview(location.pathname + location.search);
     updatePageMeta(location.pathname);
-    if (location.pathname === "/" || location.pathname === "/products") injectProductJsonLd();
-  }, [location]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key, location.pathname]);
 
   // サイト訪問時 + チェックアウト突入時にバックエンドを起こしておく
   useEffect(() => {
     warmupBackend();
   }, []);
   useEffect(() => {
-    if (location.pathname.startsWith("/checkout") || location.pathname === "/" || location.pathname === "/products") {
+    if (location.pathname.startsWith("/checkout") || isStorePath(location.pathname)) {
       warmupBackend();
     }
   }, [location.pathname]);
@@ -123,6 +151,15 @@ export default function App() {
                 (/qr, /visit) and #enma / #oriori anchors). */}
             <Route path="/" element={<ProductsPage lang={lang} />} />
             <Route path="/products" element={<ProductsPage lang={lang} />} />
+            {/* Each product's own address (its panel opened over the store page), and the store page in English and
+                Spanish (2026-12-16, src/lib/productRoutes.js). */}
+            <Route path="/products/:slug" element={<ProductsPage lang={lang} />} />
+            <Route path="/en" element={<ProductsPage lang={lang} />} />
+            <Route path="/es" element={<ProductsPage lang={lang} />} />
+            <Route path="/en/products" element={<ProductsPage lang={lang} />} />
+            <Route path="/es/products" element={<ProductsPage lang={lang} />} />
+            <Route path="/en/products/:slug" element={<ProductsPage lang={lang} />} />
+            <Route path="/es/products/:slug" element={<ProductsPage lang={lang} />} />
             <Route path="/privacy" element={<PrivacyPolicy lang={lang} />} />
             <Route path="/terms" element={<Terms lang={lang} />} />
             <Route path="/shipping" element={<ShippingPage lang={lang} />} />
