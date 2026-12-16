@@ -58,8 +58,9 @@ let names = null;
 async function productNames() {
   if (names) return names;
   try {
-    const { PRODUCT_DATA } = await import("../src/productData.js");
-    names = Object.fromEntries(Object.values(PRODUCT_DATA).flat().filter((p) => p && p.id).map((p) => [p.id, p.title?.ja || p.id]));
+    const { PRODUCT_DATA, ZEN_ROAST_NAME } = await import("../src/productData.js");
+    // 禅の深煎り: 「閻魔 禅の深煎り」 in orders and mails, never the bean (it can change after an order).
+    names = Object.fromEntries(Object.values(PRODUCT_DATA).flat().filter((p) => p && p.id).map((p) => [p.id, p.zenRoast ? ZEN_ROAST_NAME.ja : p.title?.ja || p.id]));
     // Orders of an earlier 「今、飲んでほしい珈琲」 coffee (enma-featured-X, not in the store any more) keep their coffee's name.
     const { featuredSkuOf } = require("./featured");
     for (const p of PRODUCT_DATA.enma || []) if (p?.id && !p.featuredFrom && !names[featuredSkuOf(p.id)]) names[featuredSkuOf(p.id)] = p.title?.ja || p.id;

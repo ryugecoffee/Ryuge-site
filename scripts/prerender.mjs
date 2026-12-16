@@ -80,7 +80,6 @@ function productBody(item, lang) {
     + (text ? `<p>${esc(text)}</p>` : "")
     + notes
     + (specs ? `<dl>${specs}</dl>` : "")
-    + (loc(item.notice, lang) ? `<p>${esc(loc(item.notice, lang))}</p>` : "")
     + `<p><a href="${home}">${esc(BACK_TEXT[lang])}</a></p>`
     + `</div></article></div></div>`;
 }

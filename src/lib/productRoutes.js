@@ -35,8 +35,9 @@ export function productPath(id, lang) {
 // The id in a product's address: the coffee's own id for the featured coffee (「今、飲んでほしい珈琲」, whose SKU
 // enma-featured-… changes with the slot), so its address stays the same while it is featured and after; every other
 // product: its SKU.
+// 閻魔 禅の深煎り has a fixed address of its own (urlId: /products/enma-zen) whatever bean it is roasted from.
 export function productUrlId(item) {
-  return item?.featuredFrom || item?.id;
+  return item?.urlId || item?.featuredFrom || item?.id;
 }
 
 // The product id in a store path ("/products/x", "/en/products/x"), or null.
@@ -76,7 +77,7 @@ export function listedProducts(data = PRODUCT_DATA) {
 export function resolveProduct(slug, data = PRODUCT_DATA) {
   if (!slug) return null;
   const listed = listedProducts(data);
-  const own = listed.find((p) => p.id === slug);
+  const own = listed.find((p) => productUrlId(p) === slug) || listed.find((p) => p.id === slug);
   if (own) return own;
   const source = (data.enma || []).find((p) => p.id === slug);
   if (source?.featuredAs) return listed.find((p) => p.id === source.featuredAs) || null;

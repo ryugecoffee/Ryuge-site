@@ -355,8 +355,8 @@ async function statusFor(db, list) {
 // Product titles in a language (src/productData.js); {} if the store data cannot be read.
 async function productTitles(lang) {
   try {
-    const { PRODUCT_DATA } = await import("../src/productData.js");
-    return Object.fromEntries(Object.values(PRODUCT_DATA).flat().filter((p) => p && p.id && p.title?.[lang]).map((p) => [p.id, p.title[lang]]));
+    const { PRODUCT_DATA, ZEN_ROAST_NAME } = await import("../src/productData.js");
+    return Object.fromEntries(Object.values(PRODUCT_DATA).flat().filter((p) => p && p.id && p.title?.[lang]).map((p) => [p.id, p.zenRoast ? ZEN_ROAST_NAME[lang] : p.title[lang]]));
   } catch {
     return {};
   }

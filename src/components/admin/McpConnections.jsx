@@ -7,6 +7,7 @@ const ACCESS = { read: "確認のみ", write: "確認と記録・変更" };
 const ENDED = { revoked_by_owner: "終了しました", revoked_by_client: "ChatGPT 側で解除", code_reused: "安全のため終了" };
 const TOOL = { get_products: "商品と在庫の確認", get_sales: "売上の確認", get_orders: "注文の確認", get_history: "記録の確認", record_green_beans: "生豆の入荷・棚卸し",
   record_roast: "焙煎", record_store_usage: "店舗使用", move_roasted_beans: "焙煎豆の移動", pack_bags: "袋詰め", adjust_bags: "在庫調整", roast_to_order: "受注後焙煎",
+  get_zen_roast: "禅の深煎りの確認", set_zen_roast: "禅の深煎りの豆・説明", set_zen_bags: "禅の深煎りの袋数",
   start_sale: "販売開始", stop_sale: "販売停止", hide_product: "非公開", unhide_product: "再公開", change_price: "価格変更" };
 const EVENT = { approved: "接続を許可", denied: "接続を拒否", client_registered: "接続の申請", token_issued: "接続を開始", revoked_by_owner: "接続を終了", revoked_by_client: "ChatGPT 側で解除",
   code_reused: "不正な再使用を検知し終了" };

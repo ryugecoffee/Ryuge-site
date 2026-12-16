@@ -42,7 +42,10 @@ const BASE_CATALOG = Object.freeze({
   // its promo limit), never in a lot. Its first stock is moved, not registered: stockFrom names the only product its bags may
   // come from (server/product-transfers.js), so the same bags are never counted twice. Not a 定期便 bean (subscriptionBean).
   "enma-zen-andes-blue": { price: 1000, weightG: 120, kind: "beans", contentG: 100, flatMail: true, availableForSale: true, managedStock: true, requiresInventory: true,
-    stockFrom: "enma-andes-blue", subscriptionBean: false, featuredOnly: true },
+    stockFrom: "enma-andes-blue", subscriptionBean: false, featuredOnly: true,
+    // 2026-12-16: 閻魔 禅の深煎り is a fixed product; the slot's sellable bags are set directly (server/zen-roast.js), so no bag
+    // is forwarded into it from this record any more (server/featured-stock.js forwardToFeatured).
+    zenRoast: true },
   // Green beans bought, not roasted yet (CEO 2026-11-30): shown as COMING SOON with photo, description and price, never
   // purchasable until staff register the roasted bags and switch them on sale (server/sale-status.js, the admin page).
   // availableForSale is the default status (coming soon = false); the payment server applies the status set by staff.

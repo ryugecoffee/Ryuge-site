@@ -36,7 +36,9 @@ test("addresses: /products/<id> in Japanese, /en/… and /es/…; the featured c
   assert.equal(r.resolveProduct("nope"), null);
   // 「今、飲んでほしい珈琲」: its address is the coffee's own id (stable when the slot moves), and the SKU also opens it.
   const featured = listed.find((p) => p.id === FEATURED_COFFEE.sku);
-  assert.equal(r.productUrlId(featured), FEATURED_COFFEE.product);
+  // 2026-12-16: 禅の深煎り has a fixed address (/products/enma-zen) whatever its bean; the earlier address still opens it.
+  assert.equal(r.productUrlId(featured), "enma-zen");
+  assert.equal(r.resolveProduct("enma-zen").id, FEATURED_COFFEE.sku);
   assert.equal(r.resolveProduct(FEATURED_COFFEE.product).id, FEATURED_COFFEE.sku);
   assert.equal(r.resolveProduct(FEATURED_COFFEE.sku).id, FEATURED_COFFEE.sku);
   // Hidden by the CEO's settings (src/lib/productSettings.js): no panel.
@@ -96,7 +98,7 @@ test("head: every product has its own title, description, canonical, hreflang an
   const jimma = r.resolveProduct("enma-jimma");
   assert.equal(seo.productTitle(jimma, "ja"), "閻魔　エチオピア ジンマ（浅煎り・100g） | 龍華珈琲 Ryuge Coffee");
   assert.equal(seo.productTitle(jimma, "en"), "ENMA Ethiopia Jimma (Light Roast, 100g) | Ryuge Coffee Kamakura");
-  assert.equal(seo.productTitle(r.resolveProduct("enma-zen-andes-blue"), "ja"), "閻魔　禅の深煎り（ペルー） 深煎り・100g | 龍華珈琲 Ryuge Coffee");
+  assert.equal(seo.productTitle(r.resolveProduct("enma-zen"), "ja"), "閻魔　禅の深煎り（グアテマラ ケケスケス） 深煎り・100g | 龍華珈琲 Ryuge Coffee");
   // Before the payment server answers (and in the build-time HTML), a stock-counted product is never "in stock".
   assert.equal(seo.productJsonLd(jimma, "ja")["@graph"][0].offers.availability, "https://schema.org/OutOfStock");
   assert.equal(seo.productJsonLd(jimma, "ja", () => "available")["@graph"][0].offers.availability, "https://schema.org/InStock");

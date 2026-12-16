@@ -6,6 +6,7 @@
 import { PRODUCT_DATA, SUBSCRIPTIONS_PAUSED, loc } from "../src/productData.js";
 import { INVENTORY_MANAGED_SKUS, stockStatusOf } from "../src/lib/saleState.js";
 import { classifyAvailability } from "../src/lib/paymentEnv.js";
+import { applyProductSettings, cleanProductSettings } from "../src/lib/productSettings.js";
 
 // The same answer the store page reads (stock and the sale status staff set, server/sale-status.js), so the concierge
 // never offers what the store does not sell. Production talks to the production payment server, every other deploy to
@@ -27,7 +28,8 @@ async function storeInventory() {
   }
   const result = classifyAvailability(status, body, ids, { failOpen: process.env.VERCEL_ENV === "production" });
   const saleStatuses = result.kind === "enabled" && body?.saleStatuses && typeof body.saleStatuses === "object" ? body.saleStatuses : null;
-  return { mode: result.kind, quantities: result.kind === "enabled" ? result.quantities : null, saleStatuses };
+  // 非公開・価格 and 禅の深煎り's bean (productSettings), as the store applies them.
+  return { mode: result.kind, quantities: result.kind === "enabled" ? result.quantities : null, saleStatuses, settings: cleanProductSettings(body?.productSettings) };
 }
 
 // The store's state, in the words the concierge is told (src/lib/saleState.js).
@@ -80,6 +82,7 @@ function checkRateLimit(ip) {
 // 商品カタログをテキスト化(productData.js が唯一の情報源)
 export function buildCatalog(inventory = { mode: "unknown" }) {
   const lines = [];
+  const data = applyProductSettings(PRODUCT_DATA, inventory.settings || {});
   const push = (p, series) => {
     lines.push(
       `- [${series}] ${p.title?.ja} (${p.title?.en}) / ${p.price} / ${p.size || loc(p.weight, "ja")}` +
@@ -94,10 +97,10 @@ export function buildCatalog(inventory = { mode: "unknown" }) {
         (p.promo ? " / ※プロモーション豆：お一人様2袋まで" : "")
     );
   };
-  (PRODUCT_DATA.enma || []).filter((p) => !p.hidden).forEach((p) => push(p, "閻魔"));
-  (PRODUCT_DATA.woodbox || []).filter((p) => !p.archived && !p.hidden).forEach((p) => push(p, "木函"));
+  (data.enma || []).filter((p) => !p.hidden).forEach((p) => push(p, "閻魔"));
+  (data.woodbox || []).filter((p) => !p.archived && !p.hidden).forEach((p) => push(p, "木函"));
   // Hidden products (e.g. the hojicha bag, CEO 2026-11-17) are not offered.
-  (PRODUCT_DATA.bag || []).filter((p) => !p.hidden).forEach((p) => push(p, "袋シリーズ"));
+  (data.bag || []).filter((p) => !p.hidden).forEach((p) => push(p, "袋シリーズ"));
   lines.push(SUBSCRIPTIONS_PAUSED
     ? "- [定期便 折々] 現在、新規受付を休止中（珈琲の定期便）。申込みは案内しない。"
     : "- [定期便 折々] 定期便の詳細・販売条件はストア内の商品詳細をご案内してください。");

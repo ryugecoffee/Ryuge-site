@@ -178,7 +178,9 @@ test("store: 禅の深煎り（ペルー） featured top left; Guatemala back at
   assert.deepEqual([first.promo, first.isSoldOut, first.comingSoon, first.requiresInventory], [true, false, false, true]);
   for (const key of ["title", "roast", "origin", "process", "flavorNotes", "image", "notice"]) assert.deepEqual(first[key], byId[SOURCE][key], key);
   assert.equal(first.roast.ja, "深煎り");
-  assert.equal(first.title.ja, "閻魔　禅の深煎り（ペルー）");
+  // 2026-12-16: 禅の深煎り is a fixed product; its bean is a setting (server/zen-roast.js), by default the Guatemala Quequesques.
+  assert.equal(first.title.ja, "閻魔　禅の深煎り（グアテマラ ケケスケス）");
+  assert.equal(first.origin.ja, byId[GUATEMALA].origin.ja);
   // One recommendation, on one coffee (CEO 2026-11-30, permanent), and each coffee once.
   assert.deepEqual(listed.filter((p) => p.promotion?.active).map((p) => p.id), [SKU]);
   assert.deepEqual([byId[SOURCE].hidden, byId[SOURCE].featuredAs], [true, SKU]);
@@ -200,7 +202,7 @@ test("store: 禅の深煎り（ペルー） featured top left; Guatemala back at
   assert.doesNotMatch(page, /\{products\.enma\.map\(/);
   assert.match(page, /const maxQuantity = \(item\) => Math\.min\(item\?\.promo \? PROMO_MAX_BAGS : 50,/, "2 at most in the cart");
   const concierge = fs.readFileSync(path.join(__dirname, "..", "api", "coffee-concierge.js"), "utf8");
-  assert.match(concierge, /\(PRODUCT_DATA\.enma \|\| \[\]\)\.filter\(\(p\) => !p\.hidden\)\.forEach/);
+  assert.match(concierge, /\(data\.enma \|\| \[\]\)\.filter\(\(p\) => !p\.hidden\)\.forEach/);
   // The limit messages name the slot, in every language.
   const policy = fs.readFileSync(path.join(__dirname, "..", "src", "lib", "shippingPolicy.js"), "utf8");
   assert.match(policy, /PROMO_CUSTOMER_LIMIT: "「今、飲んでほしい珈琲」は、お一人様2袋までです（これまでのおすすめ枠のご注文を含みます）。"/);
@@ -428,11 +430,13 @@ test("review: a refunded 禅の深煎り bag moves on into the slot; orders of a
   const early = fakeFirestore({ [`inventory/${SOURCE}`]: { ready: 15, held: 0, sold: 0 } });
   assert.equal(await forwardToFeatured(early), null);
   assert.equal(stock(early, SKU), undefined);
-  // A refund put 1 bag back on the regular 禅の深煎り record: it moves into the slot; held bags stay.
+  // 2026-12-16: 禅の深煎り's bags are a number the CEO sets (server/zen-roast.js): a bag back on its regular record stays there.
   const db = fakeFirestore({ [`inventory/${SOURCE}`]: { ready: 2, held: 1, sold: 0 }, [`inventory/${SKU}`]: { ready: 14, held: 0, sold: 3 } });
-  assert.deepEqual(await forwardToFeatured(db), { from: SOURCE, to: SKU, applied: true, quantity: 1 });
-  assert.deepEqual([stock(db, SOURCE), stock(db, SKU)], [{ ready: 1, held: 1, sold: 0 }, { ready: 15, held: 0, sold: 3 }]);
-  assert.equal(await forwardToFeatured(db), null, "nothing free: nothing written");
+  assert.equal(await forwardToFeatured(db), null);
+  assert.deepEqual([stock(db, SOURCE), stock(db, SKU)], [{ ready: 2, held: 1, sold: 0 }, { ready: 14, held: 0, sold: 3 }]);
+  // Another coffee sold only through the slot would still be forwarded (the earlier rule, kept for it).
+  const { zenRoast: _z, ...plain } = BASE_CATALOG[SOURCE];
+  assert.deepEqual(await forwardToFeatured(db, { base: { ...BASE_CATALOG, [SOURCE]: plain } }), { from: SOURCE, to: SKU, applied: true, quantity: 1 });
   // A coffee that is also a regular product (e.g. Guatemala in the slot) keeps its own bags (定期便).
   const guatemalaSlot = withFeatured(BASE_CATALOG, { ...CONFIG, product: GUATEMALA }).featured;
   const g = fakeFirestore({ [`inventory/${GUATEMALA}`]: { ready: 5, held: 0, sold: 0 }, [`inventory/${OLD_SKU}`]: { ready: 1, held: 0, sold: 0 } });
@@ -441,7 +445,7 @@ test("review: a refunded 禅の深煎り bag moves on into the slot; orders of a
   const of = require("./order-fulfillment");
   const names = await of.productNames();
   assert.equal(names[OLD_SKU], "閻魔　グアテマラ ケケスケス");
-  assert.equal(names[SKU], "閻魔　禅の深煎り（ペルー）");
+  assert.equal(names[SKU], "閻魔　禅の深煎り", "orders and mails never name a bean that can change after the order");
   const src = fs.readFileSync(path.join(__dirname, "order-fulfillment.js"), "utf8");
   assert.match(src, /kind: CATALOG\[i\.id\]\?\.kind \|\| BASE_CATALOG\[sourceOfFeaturedSku\(i\.id\)\]\?\.kind \|\| "other"/);
   const index = fs.readFileSync(path.join(__dirname, "index.js"), "utf8");
