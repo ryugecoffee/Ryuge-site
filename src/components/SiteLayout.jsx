@@ -1,20 +1,42 @@
-import { useEffect } from "react";
-import { Outlet, Link, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
 import { useCart } from "../CartContext";
 import { trackViewCart } from "../lib/analytics";
+import { homePath } from "../lib/productRoutes";
+import { SECTION_TEXT } from "../lib/productSeo";
+
+// 卸売のご相談: by mail, as the footer's contact link (there is no wholesale page).
+const WHOLESALE_MAIL = {
+  ja: "mailto:ryugecoffee@gmail.com?subject=" + encodeURIComponent("卸売のご相談"),
+  en: "mailto:ryugecoffee@gmail.com?subject=" + encodeURIComponent("Wholesale inquiry"),
+  es: "mailto:ryugecoffee@gmail.com?subject=" + encodeURIComponent("Consulta mayorista"),
+};
+const MENU_TEXT = {
+  ja: { menu: "メニュー", open: "メニューを開く", close: "メニューを閉じる", nav: "サイトのメニュー" },
+  en: { menu: "Menu", open: "Open the menu", close: "Close the menu", nav: "Site menu" },
+  es: { menu: "Menú", open: "Abrir el menú", close: "Cerrar el menú", nav: "Menú del sitio" },
+};
 
 export default function SiteLayout({ lang, setLang }) {
   const {
     cartItems,
     cartTotal,
     cartCount,
-    addToCart,
     removeFromCart,
     updateQuantity,
     isCartOpen,
     setIsCartOpen,
   } = useCart();
   const navigate = useNavigate();
+  const location = useLocation();
+  // The menu on a phone (hamburger): open on the page where it was opened, so it closes on every page change.
+  const [menuOpenOn, setMenuOpenOn] = useState(null);
+  const menuOpen = menuOpenOn === location.key;
+  const setMenuOpen = (open) => setMenuOpenOn(open ? location.key : null);
+  const s = SECTION_TEXT[lang] || SECTION_TEXT.ja;
+  const m = MENU_TEXT[lang] || MENU_TEXT.ja;
+  const home = homePath(lang);
+  const section = (id) => `${home}#${id}`;
 
   useEffect(() => {
     document.body.style.overflow = isCartOpen ? "hidden" : "";
@@ -29,20 +51,43 @@ export default function SiteLayout({ lang, setLang }) {
 
   return (
     <div className="site-shell">
-      <header className="site-header minimal-header">
-        <Link to="/" className="site-logo">Ryuge Coffee</Link>
-        <nav className="site-nav store-nav" aria-label={lang === "ja" ? "ストアのメニュー" : "Store navigation"}>
-          <button type="button" className="cart-indicator" onClick={() => { setIsCartOpen(true); trackViewCart(cartItems, cartTotal); }}>
-            {lang === "ja" ? "カート" : lang === "es" ? "Carrito" : "Cart"}
-            {cartCount > 0 && ` (${cartCount})`}
-          </button>
+      {/* White header (2026-12-16): the store's sections, the language switch and the cart; a hamburger menu on a phone. */}
+      <header className={`site-header minimal-header storefront-header${menuOpen ? " is-menu-open" : ""}`}>
+        <button
+          type="button"
+          className="header-menu-toggle"
+          aria-expanded={menuOpen}
+          aria-controls="site-menu"
+          aria-label={menuOpen ? m.close : m.open}
+          onClick={() => setMenuOpen(!menuOpen)}
+        >
+          <span className="header-menu-icon" aria-hidden="true"><span /><span /><span /></span>
+        </button>
+        <Link to={home} className="site-logo">
+          Ryuge Coffee<span className="site-logo-ja" lang="ja">龍華珈琲</span>
+        </Link>
+        <nav id="site-menu" className="header-menu" aria-label={m.nav}>
+          <Link to={section("enma")}>{s.coffee}</Link>
+          <Link to={section("woodbox")}>{s.tea}</Link>
+          <Link to={section("subscription")}>{s.subscription}</Link>
+          <Link to="/access">{s.shop}</Link>
+          <a href={WHOLESALE_MAIL[lang] || WHOLESALE_MAIL.ja}>{s.wholesale}</a>
         </nav>
-        <div className="lang-switch header-lang-switch">
-          <button className={lang === "ja" ? "active" : ""} onClick={() => setLang("ja")}>JP</button>
-          <button className={lang === "en" ? "active" : ""} onClick={() => setLang("en")}>EN</button>
-          <button className={lang === "es" ? "active" : ""} onClick={() => setLang("es")}>ES</button>
+        <div className="header-actions">
+          <div className="lang-switch header-lang-switch">
+            <button className={lang === "ja" ? "active" : ""} onClick={() => setLang("ja")} lang="ja" aria-label="日本語">JP</button>
+            <button className={lang === "en" ? "active" : ""} onClick={() => setLang("en")} lang="en" aria-label="English">EN</button>
+            <button className={lang === "es" ? "active" : ""} onClick={() => setLang("es")} lang="es" aria-label="Español">ES</button>
+          </div>
+          <nav className="site-nav store-nav" aria-label={lang === "ja" ? "ストアのメニュー" : "Store navigation"}>
+            <button type="button" className="cart-indicator" onClick={() => { setIsCartOpen(true); trackViewCart(cartItems, cartTotal); }}>
+              {lang === "ja" ? "カート" : lang === "es" ? "Carrito" : "Cart"}
+              {cartCount > 0 && <span className="cart-count">{cartCount}</span>}
+            </button>
+          </nav>
         </div>
       </header>
+      {menuOpen && <div className="header-menu-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
 
       {isCartOpen && (
         <div className="cart-modal-backdrop" onClick={() => setIsCartOpen(false)}>

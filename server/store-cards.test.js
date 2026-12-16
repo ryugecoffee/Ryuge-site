@@ -42,7 +42,7 @@ test("「今、飲んでほしい珈琲」: one featured slot, first in the list
   assert.equal(CATALOG["enma-zen-dark-roast"].promo, true);
 });
 
-test("tea: two columns on PC and phone, photo then information; coffee cards untouched", () => {
+test("tea: base card rules in App.css (since 2026-12-16 laid out 4 / 2 across by src/storefront.css, server/product-pages.test.js)", () => {
   const css = read("src", "App.css");
   const tea = css.slice(css.indexOf("2026-11-18 — Tea (木函) cards"), css.indexOf("2026-11-18 — 折々"));
   assert.match(tea, /\.products-woodbox-grid \{\s*display: grid;\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
@@ -53,7 +53,7 @@ test("tea: two columns on PC and phone, photo then information; coffee cards unt
   assert.match(page, /className="products-enma-static-card enma-product-card"/);
 });
 
-test("折々: three across and centred; the subscription is the featured, larger card; short paused badge", async () => {
+test("折々: base card rules in App.css (since 2026-12-16 laid out 4 / 2 across by src/storefront.css); short paused badge", async () => {
   const css = read("src", "App.css");
   const oriori = css.slice(css.indexOf("2026-11-18 — 折々"), css.indexOf("2026-11-18 — 珈琲の定期便 (detail)"));
   assert.match(oriori, /flex-wrap: nowrap;\s*justify-content: center;/);

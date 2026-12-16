@@ -1,0 +1,768 @@
+/* ============================================================
+   2026-12-16 — Storefront refresh (SEO and conversion), loaded after App.css (src/main.jsx).
+   - White header with the store's sections; a hamburger menu on a phone.
+   - The Enma photograph at the top: about half its former height; the shop's heading on it.
+   - Product lists on a warm, washi-like white: no card borders, space instead; 4 columns on PC, 2 on a phone;
+     square photographs.
+   - The Enma photograph, the banner, the story and the footer stay black.
+============================================================ */
+
+:root {
+  --washi: #f6f2ea;
+  --washi-deep: #ece6da;
+  --sumi: #1f1b18;
+  --sumi-soft: #4a433c;
+  --sumi-muted: #7a7168;
+  --header-h: 64px;
+  --mincho: "Hiragino Mincho ProN", "Yu Mincho", "YuMincho", "Noto Serif JP", serif;
+}
+
+/* ── Header ─────────────────────────────────────────────── */
+
+.site-header.storefront-header {
+  height: var(--header-h);
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 16px;
+  padding: 0 32px;
+  background: rgba(251, 249, 245, 0.97);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(31, 27, 24, 0.08);
+  color: var(--sumi);
+}
+
+.site-header.storefront-header::after {
+  display: none;
+}
+
+.storefront-header .site-logo {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--sumi);
+  font-size: 21px;
+}
+
+.storefront-header .site-logo:hover,
+.storefront-header .site-logo:focus-visible {
+  color: #000;
+}
+
+.site-logo-ja {
+  font-family: var(--mincho) !important;
+  font-size: 12px;
+  letter-spacing: 0.22em;
+  color: var(--sumi-muted);
+}
+
+.header-menu {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 30px;
+}
+
+.header-menu a {
+  position: relative;
+  padding: 8px 0;
+  color: var(--sumi-soft);
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  transition: color 0.25s ease;
+}
+
+.header-menu a::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  height: 1px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.3s ease;
+}
+
+.header-menu a:hover,
+.header-menu a:focus-visible {
+  color: #000;
+}
+
+.header-menu a:hover::after,
+.header-menu a:focus-visible::after {
+  transform: scaleX(1);
+}
+
+.header-actions {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.storefront-header .lang-switch button {
+  color: var(--sumi-muted) !important;
+  padding: 7px 6px;
+  font-size: 11px;
+}
+
+.storefront-header .lang-switch button.active {
+  color: var(--sumi) !important;
+  font-weight: 600;
+}
+
+.storefront-header .site-nav.store-nav {
+  gap: 0;
+}
+
+.site-header.storefront-header .store-nav .cart-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid rgba(31, 27, 24, 0.2) !important;
+  border-radius: 999px;
+  color: var(--sumi) !important;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  transition: background 0.25s ease, color 0.25s ease;
+}
+
+.site-header.storefront-header .store-nav .cart-indicator:hover {
+  background: var(--sumi) !important;
+  color: #fff !important;
+}
+
+.cart-count {
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #a83a29;
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.header-menu-toggle {
+  display: none;
+}
+
+.header-menu-backdrop {
+  display: none;
+}
+
+/* The shipping notice over the white header: dark, so it stays readable. */
+.shipping-banner {
+  background: rgba(31, 27, 24, 0.94);
+}
+
+.shipping-banner-text {
+  color: rgba(250, 246, 238, 0.9);
+}
+
+.shipping-banner-close {
+  color: rgba(250, 246, 238, 0.7);
+}
+
+@media (max-width: 1000px) {
+  .site-header.storefront-header {
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 0 12px 0 8px;
+  }
+
+  .header-menu-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .header-menu-icon {
+    position: relative;
+    display: block;
+    width: 20px;
+    height: 14px;
+  }
+
+  .header-menu-icon span {
+    position: absolute;
+    left: 0;
+    width: 100%;
+    height: 1.5px;
+    background: var(--sumi);
+    transition: transform 0.25s ease, opacity 0.2s ease, top 0.25s ease;
+  }
+
+  .header-menu-icon span:nth-child(1) { top: 0; }
+  .header-menu-icon span:nth-child(2) { top: 6px; }
+  .header-menu-icon span:nth-child(3) { top: 12px; }
+
+  .is-menu-open .header-menu-icon span:nth-child(1) { top: 6px; transform: rotate(45deg); }
+  .is-menu-open .header-menu-icon span:nth-child(2) { opacity: 0; }
+  .is-menu-open .header-menu-icon span:nth-child(3) { top: 6px; transform: rotate(-45deg); }
+
+  .storefront-header .site-logo {
+    justify-self: start;
+    font-size: 19px;
+    gap: 8px;
+  }
+
+  .header-menu {
+    position: fixed;
+    top: var(--header-h);
+    left: 0;
+    right: 0;
+    z-index: 99;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    padding: 8px 24px 20px;
+    background: #fbf9f5;
+    border-bottom: 1px solid rgba(31, 27, 24, 0.1);
+    box-shadow: 0 18px 30px rgba(0, 0, 0, 0.12);
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-8px);
+    transition: opacity 0.22s ease, transform 0.22s ease, visibility 0s linear 0.22s;
+  }
+
+  .is-menu-open .header-menu {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    transition: opacity 0.22s ease, transform 0.22s ease;
+  }
+
+  .header-menu a {
+    padding: 16px 4px;
+    border-bottom: 1px solid rgba(31, 27, 24, 0.08);
+    color: var(--sumi);
+    font-size: 15px;
+  }
+
+  .header-menu a:last-child {
+    border-bottom: 0;
+  }
+
+  .header-menu a::after {
+    display: none;
+  }
+
+  .header-menu-backdrop {
+    display: block;
+    position: fixed;
+    inset: var(--header-h) 0 0;
+    z-index: 98;
+    background: rgba(0, 0, 0, 0.35);
+  }
+
+  .header-actions {
+    gap: 4px;
+  }
+
+  .storefront-header .lang-switch {
+    gap: 0;
+  }
+
+  .storefront-header .lang-switch button {
+    padding: 7px 4px;
+    font-size: 10px;
+  }
+
+  .site-header.storefront-header .store-nav .cart-indicator {
+    padding: 7px 11px;
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 420px) {
+  .site-logo-ja {
+    display: none;
+  }
+}
+
+/* ── The store page: below the header ───────────────────── */
+
+.products-showcase-page {
+  padding-top: var(--header-h);
+}
+
+#enma,
+#woodbox,
+#oriori,
+#subscription,
+#about,
+#shop {
+  scroll-margin-top: calc(var(--header-h) + 4px);
+}
+
+/* The Enma photograph: about half its former height, the heading on it. */
+.store-hero {
+  height: min(39vh, 390px);
+  min-height: 280px;
+}
+
+.store-hero-image {
+  object-position: center 30%;
+}
+
+.store-hero-copy {
+  bottom: 28px;
+}
+
+.store-hero-title {
+  font-family: var(--mincho);
+  font-size: clamp(26px, 3.1vw, 44px);
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.45);
+}
+
+html[lang="en"] .store-hero-title,
+html[lang="es"] .store-hero-title {
+  font-family: "Cormorant Garamond", serif;
+  letter-spacing: 0.01em;
+  line-height: 1.12;
+}
+
+.store-hero-text {
+  margin-top: 10px;
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.store-jump {
+  margin-top: 18px;
+}
+
+@media (max-width: 768px) {
+  .store-hero {
+    height: 31svh;
+    min-height: 230px;
+    max-height: 290px;
+  }
+
+  .store-hero-copy {
+    bottom: 14px;
+  }
+
+  .store-hero-title {
+    font-size: clamp(21px, 6.2vw, 28px);
+    letter-spacing: 0.05em;
+  }
+
+  .store-hero-text {
+    margin-top: 6px;
+    font-size: 12px;
+    letter-spacing: 0.04em;
+  }
+
+  .store-jump {
+    margin-top: 12px;
+  }
+}
+
+/* ── Product lists on washi white ───────────────────────── */
+
+.products-enma-section,
+.products-woodbox-section,
+.oriori-services-section {
+  background-color: var(--washi);
+  /* A faint paper fibre: two soft, uneven layers, no image request. */
+  background-image:
+    radial-gradient(ellipse at 18% 12%, rgba(255, 255, 255, 0.7), transparent 48%),
+    radial-gradient(ellipse at 82% 88%, rgba(214, 202, 182, 0.22), transparent 52%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .4 0 0 0 0 .33 0 0 0 .05 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  color: var(--sumi);
+}
+
+/* Section headings: above the cards, always shown. */
+.products-showcase-section .products-section-heading {
+  position: static;
+  padding: 64px 40px 28px;
+  max-width: 1440px;
+  margin: 0 auto;
+  pointer-events: auto;
+}
+
+.products-showcase-section .products-heading-animate.is-hidden {
+  opacity: 1;
+  transform: none;
+}
+
+.products-showcase-section .products-section-label {
+  color: var(--sumi-muted);
+}
+
+.products-showcase-section .products-section-heading h2 {
+  font-family: var(--mincho);
+  font-size: clamp(30px, 3vw, 44px);
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  color: var(--sumi);
+}
+
+.oriori-services-section {
+  padding-top: 64px;
+  padding-bottom: 72px;
+}
+
+.oriori-services-section .oriori-heading {
+  margin-bottom: 32px;
+  padding: 0 24px;
+}
+
+.oriori-services-section .oriori-heading h2 {
+  font-family: var(--mincho);
+  font-size: clamp(30px, 3vw, 44px);
+  font-weight: 500;
+  color: var(--sumi);
+}
+
+.oriori-services-section .oriori-heading p {
+  color: var(--sumi-muted);
+}
+
+/* One grid for every list: 4 columns on PC, 2 on a phone; space instead of borders. */
+.products-enma-grid,
+.products-woodbox-grid,
+.oriori-services-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 48px 28px;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 0 40px 80px;
+  align-items: start;
+}
+
+.oriori-services-grid {
+  padding-bottom: 0;
+}
+
+.products-enma-grid .enma-product-card,
+.woodbox-product-card,
+.oriori-services-grid > .oriori-service-card,
+.oriori-services-grid > .oriori-service-card.is-featured {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--sumi);
+  cursor: pointer;
+  aspect-ratio: auto;
+}
+
+/* Square photographs. */
+.products-enma-grid .enma-card-photo,
+.woodbox-card-photo,
+.oriori-services-grid > .oriori-service-card > img {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  background: var(--washi-deep);
+}
+
+.products-enma-grid .enma-card-photo img,
+.woodbox-card-photo img,
+.oriori-services-grid > .oriori-service-card > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: none;
+  transition: transform 0.6s ease, opacity 0.3s ease;
+}
+
+.products-enma-grid .enma-product-card:hover .enma-card-photo img,
+.woodbox-product-card:hover .woodbox-card-photo img,
+.oriori-services-grid > .oriori-service-card:hover > img {
+  filter: none;
+  transform: scale(1.03);
+}
+
+.products-enma-grid .enma-product-card:focus-visible,
+.woodbox-product-card:focus-visible,
+.oriori-service-card:focus-visible {
+  outline: 2px solid var(--sumi);
+  outline-offset: 6px;
+}
+
+/* The words under the photograph. */
+.products-enma-grid .products-enma-card-text,
+.woodbox-card-info,
+.oriori-services-grid .oriori-service-copy {
+  position: static;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 2px 0;
+}
+
+.products-enma-grid .products-enma-card-text h3,
+.woodbox-card-info h3,
+.oriori-services-grid .oriori-service-copy h3 {
+  margin: 0;
+  color: var(--sumi);
+  font-family: var(--mincho);
+  font-size: clamp(15px, 1.15vw, 18px);
+  font-weight: 500;
+  line-height: 1.55;
+  letter-spacing: 0.04em;
+}
+
+html[lang="en"] .products-enma-grid .products-enma-card-text h3,
+html[lang="es"] .products-enma-grid .products-enma-card-text h3,
+html[lang="en"] .woodbox-card-info h3,
+html[lang="es"] .woodbox-card-info h3,
+html[lang="en"] .oriori-services-grid .oriori-service-copy h3,
+html[lang="es"] .oriori-services-grid .oriori-service-copy h3 {
+  font-family: "Cormorant Garamond", serif;
+  font-size: clamp(17px, 1.3vw, 20px);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.products-enma-grid .products-enma-card-text p,
+.woodbox-card-summary,
+.oriori-services-grid .oriori-service-copy p {
+  margin: 0;
+  color: var(--sumi-muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.products-enma-grid .products-enma-card-text .enma-card-flavors {
+  margin-top: 2px;
+  color: var(--sumi-soft);
+}
+
+.enma-current-price,
+.woodbox-card-price,
+.oriori-services-grid .product-card-price {
+  color: var(--sumi);
+  font-size: 17px;
+  letter-spacing: 0.04em;
+}
+
+.enma-current-price small {
+  color: var(--sumi-muted);
+}
+
+.enma-original-price {
+  color: var(--sumi-muted);
+}
+
+.woodbox-card-price,
+.oriori-services-grid .product-card-price {
+  margin: 0;
+}
+
+.oriori-services-grid .product-card-weight {
+  margin: 0;
+  color: var(--sumi-muted);
+}
+
+/* Badges stay on the photograph, in the brand's black. */
+.products-enma-grid .enma-product-card > .product-soldout-badge,
+.oriori-services-grid > .oriori-service-card > .product-soldout-badge {
+  top: 12px;
+  right: 12px;
+}
+
+.products-enma-grid .enma-product-card .product-soldout-badge,
+.woodbox-card-photo .product-soldout-badge,
+.oriori-service-card .product-soldout-badge {
+  border-color: transparent;
+  background: rgba(20, 18, 16, 0.78);
+  color: #fff;
+}
+
+@media (max-width: 1100px) {
+  .products-enma-grid,
+  .products-woodbox-grid,
+  .oriori-services-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 40px 22px;
+    padding: 0 28px 64px;
+  }
+}
+
+@media (max-width: 768px) {
+  .products-showcase-section .products-section-heading {
+    padding: 36px 16px 18px;
+  }
+
+  .products-showcase-section .products-section-heading h2,
+  .oriori-services-section .oriori-heading h2 {
+    font-size: 26px;
+  }
+
+  .oriori-services-section {
+    padding-top: 40px;
+    padding-bottom: 48px;
+  }
+
+  .oriori-services-section .oriori-heading {
+    margin-bottom: 18px;
+  }
+
+  .products-enma-grid,
+  .products-woodbox-grid,
+  .oriori-services-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 30px 12px;
+    padding: 0 14px 48px;
+  }
+
+  .oriori-services-grid {
+    padding-bottom: 0;
+  }
+
+  .products-enma-grid .products-enma-card-text,
+  .woodbox-card-info,
+  .oriori-services-grid .oriori-service-copy {
+    padding: 10px 1px 0;
+    gap: 4px;
+  }
+
+  .products-enma-grid .products-enma-card-text h3,
+  .products-enma-grid .products-enma-card-text h3.enma-card-title,
+  .woodbox-card-info h3,
+  .oriori-services-grid .oriori-service-copy h3,
+  .oriori-services-grid .is-featured .oriori-service-copy h3 {
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+
+  .products-enma-grid .products-enma-card-text p,
+  .woodbox-card-summary {
+    font-size: 11px;
+    line-height: 1.6;
+  }
+
+  .enma-current-price,
+  .woodbox-card-price,
+  .oriori-services-grid .product-card-price {
+    font-size: 15px;
+  }
+
+  .products-enma-grid .enma-product-card > .product-soldout-badge,
+  .oriori-services-grid > .oriori-service-card > .product-soldout-badge {
+    top: 8px;
+    right: 8px;
+  }
+}
+
+/* ── Footer: the brand's words ──────────────────────────── */
+
+.footer-motto {
+  margin: 12px 0 0;
+  font-family: "Cormorant Garamond", serif;
+  font-size: clamp(28px, 3.4vw, 46px);
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: 0.01em;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+/* ── The HTML search engines get before the app starts (scripts/prerender.mjs) ── */
+
+.prerender {
+  min-height: 100vh;
+  padding: calc(var(--header-h) + 32px) 24px 64px;
+  background: var(--washi);
+  color: var(--sumi);
+}
+
+.prerender-inner {
+  max-width: 1080px;
+  margin: 0 auto;
+}
+
+.prerender-crumbs {
+  margin: 0 0 24px;
+  font-size: 12px;
+  color: var(--sumi-muted);
+}
+
+.prerender-crumbs a {
+  color: var(--sumi-soft);
+}
+
+.prerender-product {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 40px;
+}
+
+.prerender-product img {
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+}
+
+.prerender h1 {
+  margin: 0 0 12px;
+  font-family: var(--mincho);
+  font-size: clamp(24px, 3vw, 36px);
+  font-weight: 500;
+  color: var(--sumi);
+}
+
+.prerender p,
+.prerender li,
+.prerender dd,
+.prerender dt {
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--sumi-soft);
+}
+
+.prerender-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 28px;
+  padding: 0;
+  list-style: none;
+}
+
+.prerender-list a {
+  color: var(--sumi);
+}
+
+@media (max-width: 768px) {
+  .prerender-product {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+
+  .prerender-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+  }
+}
+
+/* Tea descriptions: three lines in the list; the whole text is in the product panel. */
+.woodbox-card-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
