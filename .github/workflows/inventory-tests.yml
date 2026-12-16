@@ -168,6 +168,10 @@ on:
       # メールを送信せずに対応完了・旧注文の確認済み (2026-12-16)
       - 'server/order-completion*'
       - 'src/components/CompleteWithoutMailButton.jsx'
+      # Google Merchant Center の商品フィード (2026-12-16)
+      - 'src/lib/merchantFeed.js'
+      - 'api/merchant-feed.js'
+      - 'server/merchant-feed.test.js'
       - 'src/components/OrderNoticePanel.jsx'
       - 'server/coffee-subscription-fulfillment.js'
 permissions:
@@ -248,6 +252,7 @@ jobs:
           src/components/admin src/lib/shopAdmin.js src/lib/beanAdmin.js src/lib/subscriptionShippingAdmin.js
           src/lib/productRoutes.js src/lib/productSeo.js src/components/ScrollToTop.jsx scripts/prerender.mjs scripts/sitemap.mjs vite.config.js
           server/order-completion.js src/components/CompleteWithoutMailButton.jsx src/components/OrderNoticePanel.jsx
+          src/lib/merchantFeed.js api/merchant-feed.js
           server/*.test.js
       - name: Build site preview
         run: npm run build
@@ -290,5 +295,8 @@ jobs:
       # メールを送信せずに対応完了 (2026-12-16): its own step.
       - name: Unit tests (order completion without mail)
         run: node --test server/order-completion.test.js
+      # Google Merchant Center feed (2026-12-16): its own step.
+      - name: Unit tests (Merchant Center feed)
+        run: node --test server/merchant-feed.test.js
       - name: Build output has every product page
         run: test -f dist/app.html && test -f dist/products/enma-karamo/index.html && test -f dist/en/products/enma-karamo/index.html && test -f dist/es/index.html
