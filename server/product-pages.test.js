@@ -50,7 +50,7 @@ test("addresses: /products/<id> in Japanese, /en/… and /es/…; the featured c
 
 test("the routes: product addresses and /en, /es open the store page inside the layout with the cart", () => {
   const app = read("src", "App.jsx");
-  for (const p of ["/products/:slug", "/en", "/es", "/en/products/:slug", "/es/products/:slug"])
+  for (const p of ["/products/:slug", "/en", "/es", "/en/products", "/es/products", "/en/products/:slug", "/es/products/:slug"])
     assert.ok(app.includes(`<Route path="${p}" element={<ProductsPage lang={lang} />} />`), p);
   assert.ok(app.indexOf('<Route path="/products/:slug"') < app.indexOf('<Route path="/checkout"'));
   // The panel follows the address; cards are links; closing goes back to the list.
@@ -59,6 +59,8 @@ test("the routes: product addresses and /en, /es open the store page inside the 
   assert.match(page, /<Link\s+key=\{item\.id\}\s+to=\{itemPath\(item\)\}\s+state=\{\{ fromList: true \}\}\s+className="products-enma-static-card enma-product-card"/);
   assert.doesNotMatch(page, /setActiveItemId/);
   assert.match(page, /if \(location\.state\?\.fromList && window\.history\.length > 1\) navigate\(-1\);/);
+  // The head never removes a page's own noindex (定期便, admin): only its own marked tag.
+  assert.match(read("src", "lib", "seo.js"), /meta\[name="robots"\]\[\$\{ROBOTS_ATTR\}\]/);
   // Opening and closing a panel keeps the list where it was.
   assert.match(read("src", "components", "ScrollToTop.jsx"), /if \(from !== pathname && isStorePath\(from\) && isStorePath\(pathname\)\) return;/);
 });

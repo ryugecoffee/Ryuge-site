@@ -156,6 +156,8 @@ export default function App() {
             <Route path="/products/:slug" element={<ProductsPage lang={lang} />} />
             <Route path="/en" element={<ProductsPage lang={lang} />} />
             <Route path="/es" element={<ProductsPage lang={lang} />} />
+            <Route path="/en/products" element={<ProductsPage lang={lang} />} />
+            <Route path="/es/products" element={<ProductsPage lang={lang} />} />
             <Route path="/en/products/:slug" element={<ProductsPage lang={lang} />} />
             <Route path="/es/products/:slug" element={<ProductsPage lang={lang} />} />
             <Route path="/privacy" element={<PrivacyPolicy lang={lang} />} />

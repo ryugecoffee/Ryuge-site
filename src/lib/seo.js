@@ -52,12 +52,15 @@ function setAlternates(alternates) {
   }
 }
 
+// Only the tag this file adds (data-ryuge-robots): the pages that set their own noindex (定期便, admin) keep theirs.
+const ROBOTS_ATTR = "data-ryuge-robots";
 function setRobots(noindex) {
-  let tag = document.querySelector('meta[name="robots"]');
+  let tag = document.querySelector(`meta[name="robots"][${ROBOTS_ATTR}]`);
   if (noindex) {
     if (!tag) {
       tag = document.createElement("meta");
       tag.name = "robots";
+      tag.setAttribute(ROBOTS_ATTR, "");
       document.head.appendChild(tag);
     }
     tag.content = "noindex";

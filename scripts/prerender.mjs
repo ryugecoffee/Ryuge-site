@@ -50,7 +50,7 @@ function setHead(template, head) {
   html = replaceOnce(html, /(<meta property="og:locale" content="[^"]*" \/>)/, `$1\n    ${others.join("\n    ")}`, "og:locale");
   const extra = [
     ...head.alternates.map((a) => `<link rel="alternate" hreflang="${a.hreflang}" href="${esc(a.href)}" data-ryuge-alternate />`),
-    head.noindex ? '<meta name="robots" content="noindex" />' : "",
+    head.noindex ? '<meta name="robots" content="noindex" data-ryuge-robots />' : "",
     `<script type="application/ld+json" id="ryuge-products-jsonld">${jsonForScript(head.jsonLd)}</script>`,
   ].filter(Boolean).join("\n    ");
   return replaceOnce(html, /<\/head>/, `    ${extra}\n  </head>`, "</head>");

@@ -87,7 +87,7 @@ const COMING_SOON_TEXT = {
 
 export default function ProductsPage({ lang }) {
   const location = useLocation();
-  const { setItem } = useCart();
+  const { setItem, isCartOpen } = useCart();
   const page = PAGE_TEXT[lang] || PAGE_TEXT.ja;
   const sectionText = PRODUCT_SECTIONS[lang] || PRODUCT_SECTIONS.ja;
   const labels = sectionText.specLabels;
@@ -100,6 +100,8 @@ export default function ProductsPage({ lang }) {
   const listedEnma = products.enma.filter((item) => !item.hidden);
   // Bag series items still listed on their own (the coffee bag moved to Enma; the tea bag is hidden for now).
   const listedBags = (products.bag || []).filter((item) => !item.hidden);
+  // 折々: a product the CEO hid (productSettings) is not listed, as in the other sections.
+  const listedOriori = products.oriori.filter((item) => !item.hidden);
 
   // The product panel follows the address (/products/<id>, /en/products/<id>, /es/products/<id>; src/lib/productRoutes.js):
   // a card is a link to its product's address, and closing the panel goes back to the list.
@@ -217,7 +219,8 @@ export default function ProductsPage({ lang }) {
 
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key === "Escape" && activeItem) closeItem();
+      // The cart drawer, when open over the panel, closes first (SiteLayout).
+      if (e.key === "Escape" && activeItem && !isCartOpen) closeItem();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -434,7 +437,7 @@ export default function ProductsPage({ lang }) {
           </div>
 
           <div className="oriori-services-grid">
-            {[...listedBags, ...products.oriori].map((item) => (
+            {[...listedBags, ...listedOriori].map((item) => (
               <Link
                 key={item.id}
                 to={itemPath(item)}

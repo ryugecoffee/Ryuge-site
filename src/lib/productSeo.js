@@ -146,11 +146,6 @@ export function productJsonLd(item, lang, stateOf = BEFORE_ANSWER) {
         availability: availabilityOf(item, stateOf),
         itemCondition: "https://schema.org/NewCondition",
         seller: { "@type": "Organization", name: "株式会社龍華 (Ryuge Coffee)" },
-        shippingDetails: {
-          "@type": "OfferShippingDetails",
-          shippingDestination: { "@type": "DefinedRegion", addressCountry: "JP" },
-          shippingRate: { "@type": "MonetaryAmount", value: 250, currency: "JPY" },
-        },
       },
     });
   }
