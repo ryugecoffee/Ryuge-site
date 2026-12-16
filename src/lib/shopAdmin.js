@@ -25,6 +25,10 @@ export const productApi = {
   adjust: (body) => request("POST", "/admin/products/adjust", body),
   // 非公開・再公開・価格 (server/product-settings.js, 2026-12-04).
   settings: (body) => request("POST", "/admin/products/settings", body),
+  // 閻魔 禅の深煎り: the bean, its description and the sellable bags (server/zen-roast.js, 2026-12-16).
+  zen: () => request("GET", "/admin/zen-roast"),
+  zenRoast: (body) => request("POST", "/admin/zen-roast/roast", body),
+  zenBags: (body) => request("POST", "/admin/zen-roast/bags", body),
 };
 
 // ChatGPT との接続 (server/mcp-oauth.js): approval of a connection, the connections and their record.
@@ -102,6 +106,9 @@ export const REASON_TEXT = {
   INVALID_DATE: "日付が読み取れません。", NEEDS_BATCH_NUMBER: "同じ日の同じ重量の2回目以降は「2回目」のように回数を書いてください。", INVALID_TEXT: "報告の文が空か、長すぎます（300文字まで）。", ONLINE_POOL_NOT_ALLOWED: "報告ではオンライン販売用の在庫は減らせません。",
 };
 export const BEAN_ERROR_TEXT = {
+  // 閻魔 禅の深煎り (server/zen-roast.js)
+  INVALID_BEAN: "使う豆を選んでください。", INVALID_DESCRIPTION: "説明は各言語600字までです。",
+  ZEN_NOT_IN_SLOT: "禅の深煎りがおすすめ枠にないため、変更できません。",
   OWNER_ONLY: "この操作は CEO だけができます。", UNKNOWN_BEAN: "銘柄を選んでください。", INVALID_DATE: "日付を正しく入力してください。", FUTURE_DATE: "未来の日付は登録できません。",
   DATE_TOO_OLD: "日付が古すぎます。", INVALID_GRAMS: "重量は1以上の整数（g）で入力してください。", INVALID_GREEN_WEIGHT: "焙煎前の重量は50g以上の整数で入力してください。",
   INVALID_ROASTED_WEIGHT: "焙煎後の重量を整数（g）で入力してください。", ROASTED_NOT_LESS_THAN_GREEN: "焙煎後は焙煎前より軽いはずです。重量を確認してください。",

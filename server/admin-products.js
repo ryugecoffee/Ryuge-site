@@ -19,16 +19,19 @@ const saleStatus = require("./sale-status");
 async function adminProducts(db, { now = Date.now(), inventoryEnabled = true, catalog = CATALOG } = {}) {
   const status = require("./factory-inventory-status");
   const productSettings = require("./product-settings");
-  const [bags, beanRows, flags, names, settings] = await Promise.all([
+  const [bags, beanRows, flags, names, settings, zen] = await Promise.all([
     status.status(db, { now, inventoryEnabled, catalog }),
     beans.beansOverview(db, { catalog }),
     saleStatus.storefrontFlags(),
     require("./order-fulfillment").productNames(),
     productSettings.current(db, { now, fresh: true }),
+    require("./zen-roast").current(db, { now, fresh: true }).catch(() => null),
   ]);
+  // 禅の深煎り is roasted from the bean set on the admin page (server/zen-roast.js), not from a fixed one.
+  const zenSkus = new Set(Object.entries(catalog).filter(([, p]) => p.featuredOnly === true || (p.featured === true && catalog[p.featuredFrom]?.featuredOnly === true)).map(([sku]) => sku));
   const items = new Map(bags.items.map((i) => [i.sku, i]));
   const lots = new Map(bags.lots.map((l) => [l.lot, l]));
-  const beanBySku = (sku) => beanOfSku(sku) || beanOfSku(sourceOfFeaturedSku(sku) || "");
+  const beanBySku = (sku) => (zenSkus.has(sku) && zen ? beanOfSku(zen.bean) : beanOfSku(sku) || beanOfSku(sourceOfFeaturedSku(sku) || ""));
   const skus = [...new Set([...Object.keys(catalog), ...bags.items.map((i) => i.sku)])];
   const products = skus.map((sku) => {
     const p = Object.prototype.hasOwnProperty.call(catalog, sku) ? catalog[sku] : null;
@@ -56,6 +59,8 @@ async function adminProducts(db, { now = Date.now(), inventoryEnabled = true, ca
       lot: p?.lot ? { id: p.lot, sellable: lots.get(p.lot)?.available ?? 0, skus: lots.get(p.lot)?.skus || [] } : null,
       featuredOf: featuredOf || null, stockFrom: p?.stockFrom || null,
       beanId, beanName: bean ? bean.name : null, packable: bean ? bean.packSkus.includes(sku) : false,
+      // 禅の深煎り in the slot: its bean, description and bags are set with the 禅の深煎り tool (server/zen-roast.js).
+      zenRoast: Boolean(p?.featured === true && zenSkus.has(sku)),
     };
   });
   const order = (r) => (r.listed ? 0 : 1);

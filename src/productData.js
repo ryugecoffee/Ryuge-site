@@ -1,4 +1,5 @@
 import FEATURED_CONFIG from "../server/featured-coffee.json" with { type: "json" };
+import ZEN_ROAST_CONFIG from "../server/zen-roast.json" with { type: "json" };
 // A product field may be one string (same in every language) or { ja, en, es }.
 export function loc(value, lang) {
   if (value && typeof value === "object" && !Array.isArray(value)) return value[lang] ?? value.ja ?? value.en ?? "";
@@ -285,14 +286,8 @@ export const PRODUCT_SECTIONS = {
   },
 };
 
-// Shown on the new beans: they are roasted after the order, not shipped at once.
-// Lead time (CEO 2026-11-21, the same on src/pages/ShippingPage.jsx and the legal notice): aim for the day after the
-// order, within 3 working days as a rule.
-const MADE_TO_ORDER = {
-  ja: "生豆入荷済み。ご注文後に焙煎・袋詰めし、通常はご注文の翌日の発送を目指して、原則3営業日以内に発送します。発送時にメールでお知らせします。",
-  en: "Green beans in stock. Roasted and packed after your order; we aim to ship the next day and, as a rule, ship within 3 business days. We email you when it ships.",
-  es: "Granos verdes en stock. Se tuestan y envasan tras tu pedido; intentamos enviarlo al día siguiente y, por norma, lo enviamos en 3 días hábiles. Te avisamos por correo al enviarlo.",
-};
+// 受注後焙煎 (CEO 2026-12-16): every coffee is roasted after the order, so no product carries its own note about it any more;
+// the lead time is stated once for the whole shop (src/pages/ShippingPage.jsx, the legal notice).
 
 // Shown on a COMING SOON coffee (server/sale-status.js): no launch date (not decided), no cart button.
 const COMING_SOON_NOTICE = {
@@ -304,39 +299,27 @@ const COMING_SOON_NOTICE = {
 export const PRODUCT_DATA = {
   enma: [
     {
-      // CEO 2026-11-30: 閻魔 禅の深煎り, now the Peru Andes Blue roasted dark (100 g, ¥1,000), a regular product. Its own SKU:
-      // never the earlier Brazil 禅の深煎り below (enma-zen-dark-roast, the Brazil lot). Its 15 bags were moved from the light
-      // roast (server/product-transfers.js); the origin facts are the Andes Blue's own (the same green beans).
+      // 閻魔 禅の深煎り (CEO 2026-12-16: a fixed product). Always 100 g at ¥1,000 in the featured slot; the bean it is
+      // roasted from is chosen on the admin page or from ChatGPT (server/zen-roast.js), so a change of beans needs no code
+      // change. Its name, origin facts and description come from that bean (zenRoastFacts below); the defaults here are the
+      // bean in server/zen-roast.json. The SKU keeps its first id (its stock record, orders and sales history stay one record).
       id: "enma-zen-andes-blue",
+      urlId: "enma-zen", // its address: /products/enma-zen (the earlier /products/enma-zen-andes-blue still opens it)
+      zenRoast: true,
       image: "/images/enma-brazil.jpg", // 以前の禅の深煎りの写真を再利用（実商品写真に要差替え）
       category: "beans",
       size: "100g",
       weight: "100g",
       weightG: 120, // 焙煎豆100g + 袋・梱包の概算値
-      title: { ja: "閻魔　禅の深煎り（ペルー）", en: "ENMA Zen Dark Roast (Peru)", es: "ENMA Tueste oscuro Zen (Perú)" },
-      summary: {
-        ja: "ペルー アンデスブルーを深煎りに。浅煎りと同じ生豆を、深煎りらしいコクと苦みを目指して焙煎します。",
-        en: "Our Peru Andes Blue, roasted dark: the same green beans as the light roast, roasted toward body and bitterness.",
-        es: "Nuestro Perú Andes Blue, con tueste oscuro: el mismo café verde que el tueste claro, tostado buscando cuerpo y amargor.",
-      },
-      origin: { ja: "ペルー カハマルカ県 クテルボ ラ・カピージャ", en: "La Capilla, Cutervo, Cajamarca, Peru", es: "La Capilla, Cutervo, Cajamarca, Perú" },
-      producer: { ja: "ラ・カピージャの小規模生産者", en: "Smallholder farmers in La Capilla", es: "Pequeños productores de La Capilla" },
-      process: { ja: "ウォッシュド", en: "Washed", es: "Lavado" },
-      variety: { ja: "カトゥーラ、ティピカ、カティモール、パチェ ほか", en: "Caturra, Typica, Catimor, Pache and others", es: "Caturra, Typica, Catimor, Pache y otras" },
-      altitude: { ja: "1,500〜2,000m", en: "1,500–2,000 m", es: "1.500–2.000 m" },
-      grade: { ja: "G1", en: "G1", es: "G1" },
-      arrival: { ja: "2025年11月", en: "November 2025", es: "noviembre de 2025" },
-      drying: { ja: "パティオで天日乾燥", en: "Patio sun-dried", es: "Secado al sol en patio" },
+      title: { ja: "閻魔　禅の深煎り", en: "ENMA Zen Dark Roast", es: "ENMA Tueste oscuro Zen" },
       price: "¥1,000",
       priceNumber: 1000,
       roast: { ja: "深煎り", en: "Dark Roast", es: "Tueste oscuro" },
-      // No flavour notes: the dark roast has not been cupped yet (the light roast's notes are not carried over).
-      // Sold only through the featured slot (server/catalog.js featuredOnly): no regular price; shown 売り切れ if the
-      // slot moves to another coffee, until the CEO gives it one.
+      // No flavour notes: a dark roast is not described by the light roast's cupping notes.
+      // Sold only through the featured slot (server/catalog.js featuredOnly): no regular price.
       featuredOnly: true,
       comingSoon: false,
       requiresInventory: true, // = server/catalog.js requiresInventory: "近日公開" until inventory is on
-      notice: MADE_TO_ORDER,
       isSoldOut: false,
     },
     {
@@ -370,7 +353,6 @@ export const PRODUCT_DATA = {
       flavorBasis: "direction",
       comingSoon: false, // on sale with inventory on (sales cap per product + the shared Brazil lot)
       requiresInventory: true, // = server/catalog.js requiresInventory: "近日公開" until inventory is on
-      notice: MADE_TO_ORDER,
       promo: true, // promotional bean: at most 2 bags per customer (server/catalog.js promo)
       isSoldOut: true,
       // CEO 2026-11-22: removed from the list and from the featured slot. Kept here (hidden) for past orders' names;
@@ -401,7 +383,6 @@ export const PRODUCT_DATA = {
       flavorNotes: { ja: ["ナッツ","ハチミツ","チョコレート"], en: ["Nuts","Honey","Chocolate"], es: ["Frutos secos","Miel","Chocolate"] },
       comingSoon: false, // on sale with inventory on (sales cap per product + the shared Brazil lot)
       requiresInventory: true, // = server/catalog.js requiresInventory: "近日公開" until inventory is on
-      notice: MADE_TO_ORDER,
       isSoldOut: true,
     },
     {
@@ -427,7 +408,6 @@ export const PRODUCT_DATA = {
       flavorNotes: { ja: ["シトラス","オレンジ","ハチミツ"], en: ["Citrus","Orange","Honey"], es: ["Cítricos","Naranja","Miel"] },
       comingSoon: false, // on sale with inventory on (sales cap per product)
       requiresInventory: true, // = server/catalog.js requiresInventory: "近日公開" until inventory is on
-      notice: MADE_TO_ORDER,
       isSoldOut: false,
     },
     {
@@ -453,7 +433,6 @@ export const PRODUCT_DATA = {
       flavorNotes: { ja: ["グリーンアップル","シトラス","ブラウンシュガー"], en: ["Green Apple","Citrus","Brown Sugar"], es: ["Manzana verde","Cítricos","Azúcar moreno"] },
       comingSoon: false, // on sale with inventory on (sales cap per product)
       requiresInventory: true, // = server/catalog.js requiresInventory: "近日公開" until inventory is on
-      notice: MADE_TO_ORDER,
       isSoldOut: false,
     },
     {
@@ -479,7 +458,6 @@ export const PRODUCT_DATA = {
       flavorNotes: { ja: ["シトラス","ナッツ","キャラメル"], en: ["Citrus","Nuts","Caramel"], es: ["Cítricos","Frutos secos","Caramelo"] },
       comingSoon: false,
       requiresInventory: true, // = server/catalog.js requiresInventory: "近日公開" until inventory is on
-      notice: MADE_TO_ORDER,
       // CEO 2026-11-30: sold out; its 15 bags moved to 閻魔 禅の深煎り（ペルー） (server/product-transfers.js). Still listed.
       isSoldOut: true,
     },
@@ -555,7 +533,6 @@ export const PRODUCT_DATA = {
       comingSoon: true, // the default status (= server/catalog.js saleControl.defaultStatus)
       requiresInventory: true,
       comingSoonNotice: COMING_SOON_NOTICE,
-      notice: MADE_TO_ORDER,
       isSoldOut: false,
     },
     {
@@ -584,7 +561,6 @@ export const PRODUCT_DATA = {
       comingSoon: true,
       requiresInventory: true,
       comingSoonNotice: COMING_SOON_NOTICE,
-      notice: MADE_TO_ORDER,
       isSoldOut: false,
     },
     {
@@ -923,6 +899,48 @@ export const PRODUCT_DATA = {
 },
   ],
 };
+
+// ---- 閻魔 禅の深煎り: the bean it is roasted from (CEO 2026-12-16) ----------------------------------------------------------
+// Names in every language for the product (generic) and in orders and mails (never a bean name: the bean can change after an
+// order). ZEN_FACT_FIELDS: copied from the bean's own product (the same green beans), so nothing is written twice.
+export const ZEN_ROAST_NAME = { ja: "閻魔　禅の深煎り", en: "ENMA Zen Dark Roast", es: "ENMA Tueste oscuro Zen" };
+export const ZEN_FACT_FIELDS = ["origin", "producer", "process", "variety", "altitude", "grade", "harvest", "arrival", "drying"];
+export const ZEN_DEFAULT_BEAN = ZEN_ROAST_CONFIG.defaultBeanProduct;
+const beanNameOf = (product) => ({
+  ja: String(product.title?.ja || "").replace(/^閻魔[\u3000 ]*/, ""),
+  en: String(product.title?.en || "").replace(/^ENMA\s*/, ""),
+  es: String(product.title?.es || "").replace(/^ENMA\s*/, ""),
+});
+const zenSummary = (name) => ({
+  ja: `${name.ja}を深煎りに。浅煎りと同じ生豆を、深煎りらしいコクと苦みを目指して焙煎します。`,
+  en: `Our ${name.en}, roasted dark: the same green beans as the light roast, roasted toward body and bitterness.`,
+  es: `Nuestro ${name.es}, con tueste oscuro: el mismo café verde que el tueste claro, tostado buscando cuerpo y amargor.`,
+});
+// The beans 禅の深煎り may be roasted from: the shop's regular single-origin coffees (not the slot, not 禅の深煎り itself).
+export function zenBeanChoices(data = PRODUCT_DATA) {
+  return (data.enma || []).filter((p) => p.category === "beans" && !p.zenRoast && !p.featuredFrom && /^enma-/.test(p.id) && p.origin && p.id !== "enma-zen-dark-roast");
+}
+// The product as roasted from beanSku, with the CEO's description when one is set ({ ja, en, es }, any of them).
+export function zenRoastFacts(item, { bean = ZEN_DEFAULT_BEAN, description = null } = {}, data = PRODUCT_DATA) {
+  const source = zenBeanChoices(data).find((p) => p.id === bean);
+  if (!source) return item;
+  const name = beanNameOf(source);
+  const summary = zenSummary(name);
+  const own = description && typeof description === "object" ? description : {};
+  const out = { ...item, zenBean: bean, zenBeanName: name,
+    title: { ja: `${ZEN_ROAST_NAME.ja}（${name.ja}）`, en: `${ZEN_ROAST_NAME.en} (${name.en})`, es: `${ZEN_ROAST_NAME.es} (${name.es})` },
+    summary: Object.fromEntries(["ja", "en", "es"].map((l) => [l, typeof own[l] === "string" && own[l].trim() ? own[l].trim() : summary[l]])) };
+  for (const f of ZEN_FACT_FIELDS) {
+    if (source[f]) out[f] = source[f];
+    else delete out[f];
+  }
+  return out;
+}
+{
+  const i = PRODUCT_DATA.enma.findIndex((p) => p.zenRoast);
+  if (i < 0 || !zenBeanChoices().some((p) => p.id === ZEN_DEFAULT_BEAN)) throw new Error(`禅の深煎り: unknown default bean ${ZEN_DEFAULT_BEAN}`);
+  PRODUCT_DATA.enma[i] = zenRoastFacts(PRODUCT_DATA.enma[i]);
+}
 
 // The featured slot (CEO, 2026-11-22; its label is in server/featured-coffee.json): permanent, first in the coffee list (where 禅の深煎り was).
 // Always 100 g at ¥1,000 incl. tax; the coffee in it is `product` in server/featured-coffee.json (the one setting, shared

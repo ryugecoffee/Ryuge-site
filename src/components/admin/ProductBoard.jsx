@@ -125,6 +125,7 @@ function Card({ p, data, active, onOpen }) {
 
 // The work on a product: the daily ones first; the rarer ones behind 「その他の操作」 (2026-12-04, the CEO: only what is needed).
 const TOOLS = [
+  ["zen", "豆・説明・袋数", (p) => p.zenRoast, true],
   ["sale", "販売・公開", (p) => Boolean(p.settings) || p.controlled, true],
   ["roast", "焙煎", (p) => p.beanId, true],
   ["pack", "袋詰め", (p) => p.packable, true],
@@ -180,13 +181,14 @@ function Detail({ p, data, owner, onClose, onChanged, onSignedOut }) {
           </p>
         )}
         {p.lot && <p className="subm-note">ロット「{p.lot.id}」の在庫（{p.lot.sellable}袋）を {p.lot.skus.length} 商品で共有しています。</p>}
-        {p.featuredOf && <p className="subm-note">おすすめ枠の商品です（価格・公開は固定。移管は承認済みの手順だけ）。</p>}
+        {p.featuredOf && <p className="subm-note">{p.zenRoast ? "閻魔 禅の深煎り（おすすめ枠・100g 1,000円・お一人様2袋まで）。豆・説明・販売できる袋数は「豆・説明・袋数」で変えられます（商品名・価格・購入制限は固定）。" : "おすすめ枠の商品です（価格・公開は固定。移管は承認済みの手順だけ）。"}</p>}
         {owner && tools.length > 0 && (<>
           <div className="pb-tools" role="tablist" aria-label="操作">
             {shown.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={tool === k} className={tool === k ? "active" : ""} onClick={() => setTool(k)}>{label}</button>)}
             {hasMore && !more && <button type="button" className="pb-more" onClick={() => setMore(true)}>その他の操作</button>}
           </div>
           <div className="pb-tool">
+            {tool === "zen" && <ZenTool onDone={changed} onSignedOut={onSignedOut} />}
             {tool === "sale" && <SaleTool p={p} onDone={changed} onSignedOut={onSignedOut} />}
             {tool === "rto" && <RoastToOrderTool p={p} bean={bean} data={data} onDone={changed} onSignedOut={onSignedOut} />}
             {tool === "roast" && <RoastTool p={p} bean={bean} onDone={changed} onSignedOut={onSignedOut} />}
@@ -211,7 +213,59 @@ function Detail({ p, data, owner, onClose, onChanged, onSignedOut }) {
     </div>
   );
 }
-const ADJ_TEXT = { stock_in: "入庫", stock_out: "出庫", retail_sale: "店頭販売", transfer: "移管" };
+const ADJ_TEXT = { stock_in: "入庫", stock_out: "出庫", retail_sale: "店頭販売", transfer: "移管", set_unchanged: "袋数の設定（変更なし）" };
+
+// 閻魔 禅の深煎り: the bean it is roasted from, its description (ja / en / es; empty = made from the bean) and the sellable bags
+// as a final number (not added to). server/zen-roast.js does the checks; each form is sent once per request id.
+function ZenTool({ onDone, onSignedOut }) {
+  const [z, setZ] = useState(null);
+  const [error, setError] = useState("");
+  const load = useCallback(() => productApi.zen().then((r) => {
+    if (r.status === 200) { setZ(r.body); setError(""); return; }
+    if (r.status === 401) { onSignedOut(errorText(r.body.error)); return; }
+    setError(beanError(r.body.error));
+  }), [onSignedOut]);
+  useEffect(() => { load(); }, [load]);
+  const done = () => { load(); onDone?.(); };
+  const roast = useAction(onSignedOut, done);
+  const bagsAction = useAction(onSignedOut, done);
+  const [bean, setBean] = useState("");
+  const [desc, setDesc] = useState(null);
+  const [bags, setBags] = useState("");
+  const [note, setNote] = useState("");
+  if (error) return <p className="subm-alert" role="alert">{error}</p>;
+  if (!z) return <p className="subm-note">読み込み中…</p>;
+  const d = desc || { ja: z.descriptionSet ? z.description.ja : "", en: z.descriptionSet ? z.description.en : "", es: z.descriptionSet ? z.description.es : "" };
+  const chosen = bean || z.bean;
+  const n = int(bags);
+  return (<>
+    <p className="subm-note">いまの豆：<strong>{z.beanName}</strong>（{z.title?.ja}）・販売できる <strong>{z.bags.sellable}</strong>袋（決済中 {z.bags.held}・販売済み {z.bags.sold}）</p>
+    <div className="pb-form">
+      <label className="pb-field wide"><span>使う豆</span>
+        <select value={chosen} onChange={(e) => setBean(e.target.value)}>{z.beanChoices.map((c) => <option key={c.bean} value={c.bean}>{c.name}</option>)}</select>
+      </label>
+      {["ja", "en", "es"].map((l) => (
+        <label key={l} className="pb-field wide"><span>説明（{{ ja: "日本語", en: "英語", es: "スペイン語" }[l]}・空欄は豆から作る定型文）</span>
+          <textarea rows={3} maxLength={600} value={d[l] || ""} placeholder={z.description?.[l] || ""} onChange={(e) => setDesc({ ...d, [l]: e.target.value })} />
+        </label>
+      ))}
+      <button type="button" className="subm-primary" disabled={roast.state.busy} onClick={() => {
+        const description = ["ja", "en", "es"].some((l) => (d[l] || "").trim()) ? { ja: d.ja || "", en: d.en || "", es: d.es || "" } : null;
+        const beanName = z.beanChoices.find((c) => c.bean === chosen)?.name || chosen;
+        if (!window.confirm(`禅の深煎りの豆を「${beanName}」、説明を${description ? "入力した内容" : "豆から作る定型文"}にします。ストア・検索・商品フィードにすぐ反映されます（価格・在庫は変わりません）。`)) return;
+        roast.run((requestId) => productApi.zenRoast({ bean: chosen, description, requestId }), "豆・説明を変更しました。").then((r) => { if (r) { setBean(""); setDesc(null); } });
+      }}>豆・説明を保存</button>
+    </div>
+    <Status state={roast.state} />
+    <div className="pb-form">
+      <Num label="販売できる袋数（最終の数）" value={bags} onChange={setBags} unit="袋" />
+      <label className="pb-field wide"><span>メモ</span><input type="text" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} placeholder="例：生豆1,000g・120g→100g で8袋" /></label>
+      <button type="button" className="subm-primary" disabled={bagsAction.state.busy || !Number.isInteger(n) || n < 0 || n > 200} onClick={() => window.confirm(`禅の深煎りの販売できる袋数を ${n} 袋にします（いまの ${z.bags.sellable} 袋に足すのではなく、${n} 袋に設定します。決済中の袋はそのまま）。`)
+        && bagsAction.run((requestId) => productApi.zenBags({ bags: n, note, requestId }), `販売できる袋数を ${n} 袋にしました。`)}>袋数を設定</button>
+    </div>
+    <Status state={bagsAction.state} />
+  </>);
+}
 function historyGrams(e) {
   const c = e.change || {};
   const parts = [["greenG", "生豆"], ["storeG", "店舗用"], ["onlineG", "オンライン用"]].filter(([k]) => c[k]).map(([k, v]) => `${v}${c[k] > 0 ? "+" : ""}${c[k]}g`);

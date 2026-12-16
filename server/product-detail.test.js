@@ -53,10 +53,10 @@ test("the CEO's example translations, and roasts on the 4-step scale", async () 
   assert.equal(loc(byId["enma-jimma"].process, "ja"), "ウォッシュド");
   assert.equal(loc(byId["enma-jimma"].process, "es"), "Lavado");
   for (const product of PRODUCT_DATA.enma.filter((p) => p.category === "beans")) assert.ok(product.roast.en in ROAST_LEVEL, `${product.id} roast ${product.roast.en}`);
-  // Made-to-order beans say so; they are never presented as shipping at once.
-  for (const product of PRODUCT_DATA.enma.filter((p) => p.requiresInventory)) {
-    assert.match(loc(product.notice, "ja"), /ご注文後に焙煎/, product.id);
-  }
+  // 2026-12-16 (CEO): every coffee is roasted after the order, so no product carries its own 受注後焙煎 note any more
+  // (the lead time is on the shipping page and the legal notice for the whole shop).
+  for (const product of Object.values(PRODUCT_DATA).flat()) assert.equal(product.notice, undefined, product.id);
+  void loc;
 });
 
 test("the product panel takes labels from the language, never hard-coded English", () => {
@@ -82,7 +82,8 @@ test("the coffee bag is listed with the Enma beans; the hojicha bag is hidden bu
   assert.match(page, /\[\.\.\.listedBags, \.\.\.listedOriori\]\.map/);
   assert.match(page, /const listedOriori = products\.oriori\.filter\(\(item\) => !item\.hidden\);/);
   const concierge = fs.readFileSync(path.join(__dirname, "..", "api", "coffee-concierge.js"), "utf8");
-  assert.match(concierge, /\(PRODUCT_DATA\.bag \|\| \[\]\)\.filter\(\(p\) => !p\.hidden\)/, "the concierge does not offer it");
+  assert.match(concierge, /\(data\.bag \|\| \[\]\)\.filter\(\(p\) => !p\.hidden\)/, "the concierge does not offer it");
+  assert.match(concierge, /const data = applyProductSettings\(PRODUCT_DATA, inventory\.settings \|\| \{\}\);/, "with the shop's 非公開 and 禅の深煎り's bean");
 });
 
 test("Zen dark roast: notes shown as the roasting direction, not as a cupping result; teas on sale, capped by inventory", async () => {

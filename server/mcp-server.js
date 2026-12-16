@@ -23,7 +23,7 @@ const INSTRUCTIONS = [
   "ceo_instruction は CEO の言葉をそのまま（要約・言い換えなし）。確認に答えてもらったら、元の指示と確認の答えの両方を入れて送り直します。再送・通知の操作にも注文番号を含む CEO の言葉が必要です。",
 ].join("\n");
 // Codes of the shop's own refusals (nothing written): answered as a tool result with isError, not a protocol error.
-const REFUSAL_ERRORS = new Set(["BeanStockError", "SaleStatusError", "AdjustError", "ProductSettingsError", "StoreOpsError", "ToolError", "ShopShippingError",
+const REFUSAL_ERRORS = new Set(["ZenRoastError", "BeanStockError", "SaleStatusError", "AdjustError", "ProductSettingsError", "StoreOpsError", "ToolError", "ShopShippingError",
   "OrderFulfillmentError", "FulfillmentError", "OrderMailError"]);
 
 const rpcError = (id, code, message, data) => ({ jsonrpc: "2.0", id: id ?? null, error: { code, message, ...(data ? { data } : {}) } });

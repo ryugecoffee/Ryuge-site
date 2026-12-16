@@ -561,6 +561,18 @@ if (INVENTORY_ENABLED) {
     } catch (error) {
       console.error("Order notices (approved resends) failed:", String(error?.message || "").slice(0, 120));
     }
+    // 禅の深煎り: the bean and the sellable bags the CEO approved (server/zen-roast.js APPROVED_CHANGES), once; retried on failure.
+    const applyZen = async (attempt) => {
+      try {
+        const results = await require("./zen-roast").applyApproved(db);
+        console.log("Zen roast (approved):", JSON.stringify(results));
+        if (results.some((r) => !r.applied && r.reason !== "ALREADY_APPLIED") && attempt < 5) setTimeout(() => applyZen(attempt + 1), 60 * 1000).unref?.();
+      } catch (error) {
+        console.error("Zen roast (approved) failed:", String(error?.message || "").slice(0, 120));
+        if (attempt < 5) setTimeout(() => applyZen(attempt + 1), 60 * 1000).unref?.();
+      }
+    };
+    await applyZen(1);
     // Orders the CEO had completed without any mail (server/order-completion.js APPROVED_COMPLETIONS), once, before the sweep.
     // Retried (up to 5 times, a minute apart) when one could not be applied for a passing reason; each order completes once.
     const applyCompletions = async (attempt) => {
@@ -714,7 +726,11 @@ app.post("/internal/orders/refund", async (req, res) => {
 
 // 価格・非公開 (server/product-settings.js): only the products the CEO changed; the store applies them. Unreadable: none sent
 // (the store shows its own prices; checkout still uses the server's and refuses a hidden product).
-const storeProductSettings = () => productSettings.current(db).then((s) => productSettings.publicSettings(s)).catch(() => ({}));
+// 禅の深煎り's bean and description (server/zen-roast.js) travel with them (productSettings[slot SKU].zen).
+const storeProductSettings = () => Promise.all([
+  productSettings.current(db).then((s) => productSettings.publicSettings(s)).catch(() => ({})),
+  require("./zen-roast").publicZen(db).catch(() => ({})),
+]).then(([settings, zen]) => ({ ...settings, ...zen }));
 app.get("/inventory/availability", async (req, res) => {
   if (!INVENTORY_ENABLED) return res.json({ enabled: false, productSettings: await storeProductSettings() });
   reconcileSoon();

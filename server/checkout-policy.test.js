@@ -66,7 +66,8 @@ test("lead time (CEO 2026-11-21): roasted after the order, aim for the next day,
   const data = read("src", "productData.js");
   const shipping = read("src", "pages", "ShippingPage.jsx");
   const legal = read("src", "pages", "LegalNotice.jsx");
-  assert.match(data, /ご注文後に焙煎・袋詰めし、通常はご注文の翌日の発送を目指して、原則3営業日以内に発送します/);
+  // 2026-12-16: every coffee is roasted after the order; no product carries its own note about it (stated once, below).
+  assert.doesNotMatch(data, /ご注文後に焙煎・袋詰めし|MADE_TO_ORDER/);
   assert.match(shipping, /通常はご注文の翌日の発送を目指し、原則3営業日以内に発送します。店舗は不定休です（年末年始の固定の休業日はありません）/);
   assert.match(legal, /ご注文後、原則3営業日以内に発送いたします/, "the legal notice gives the same lead time");
   // The old lead time and "no shipping at weekends" are gone, in every language.

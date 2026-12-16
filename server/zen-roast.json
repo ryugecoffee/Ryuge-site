@@ -1,0 +1,4 @@
+{
+  "_what": "閻魔 禅の深煎り (the fixed 「今、飲んでほしい珈琲」 product): the bean it is roasted from when no setting has been made on the admin page or from ChatGPT (server/zen-roast.js). The setting made there wins; this is only the default for a fresh database and for the build-time pages.",
+  "defaultBeanProduct": "enma-quequesques"
+}

@@ -193,10 +193,11 @@ test("store: 禅の深煎り（ペルー） top left as 「今、飲んでほし
   assert.equal(FEATURED_COFFEE.sku, ZEN_SLOT);
   const zen = listed[0];
   assert.deepEqual([zen.id, zen.title.ja, zen.price, zen.weight, zen.roast.ja, zen.saleControl, zen.comingSoon, zen.isSoldOut, zen.promo],
-    [ZEN_SLOT, "閻魔　禅の深煎り（ペルー）", "¥1,000", "100g", "深煎り", undefined, false, false, true]);
+    [ZEN_SLOT, "閻魔　禅の深煎り（グアテマラ ケケスケス）", "¥1,000", "100g", "深煎り", undefined, false, false, true]);
   assert.equal(zen.promotion.label.ja, "今、飲んでほしい珈琲");
-  assert.match(zen.summary.ja, /ペルー アンデスブルー/);
-  assert.deepEqual(zen.origin, byId[PERU].origin, "the same green beans");
+  // 2026-12-16: the bean is a setting (server/zen-roast.js); by default the Guatemala Quequesques, its facts from that product.
+  assert.match(zen.summary.ja, /グアテマラ ケケスケス/);
+  assert.deepEqual(zen.origin, byId["enma-quequesques"].origin, "the same green beans");
   assert.equal(zen.flavorNotes, undefined, "the dark roast is not cupped yet: no notes");
   assert.deepEqual([byId[PERU].isSoldOut, byId[PERU].priceNumber], [true, 1500]);
   for (const [id, price, process, grade] of [[GEISHA, 3500, "ウォッシュド", "SHB"], [KENYA, 1800, "ウォッシュド", "AA"]]) {
@@ -315,7 +316,7 @@ test("one store state everywhere: store page, admin page / Factory, SEO and the 
   }
   // No answer from the payment server: the concierge offers nothing counted as buyable.
   const offline = buildCatalog({ mode: "unknown" });
-  assert.match(offline.split("\n").find((l) => l.includes("禅の深煎り（ペルー）")), /販売状況を確認中/);
+  assert.match(offline.split("\n").find((l) => l.includes("禅の深煎り（グアテマラ ケケスケス）")), /販売状況を確認中/);
   // The concierge asks the payment server on every chat (no catalogue frozen at deploy).
   const concierge = fs.readFileSync(path.join(__dirname, "..", "api", "coffee-concierge.js"), "utf8");
   assert.match(concierge, /system: systemPrompt\(await storeInventory\(\)\),/);
@@ -339,7 +340,7 @@ test("review fixes: empty source closes the move; featured coffees can't be move
   }
   // SEO: 在庫確認中 (and before the first answer) is never "in stock".
   const { buildProductJsonLd } = await import(path.join(__dirname, "..", "src", "lib", "seo.js"));
-  const zenOffer = (ld) => ld.itemListElement.map((e) => e.item).find((i) => i.name === "閻魔　禅の深煎り（ペルー）").offers.availability;
+  const zenOffer = (ld) => ld.itemListElement.map((e) => e.item).find((i) => i.name === "閻魔　禅の深煎り（グアテマラ ケケスケス）").offers.availability;
   assert.equal(zenOffer(buildProductJsonLd()), "https://schema.org/OutOfStock", "before the first answer");
   assert.equal(zenOffer(buildProductJsonLd(() => "checking")), "https://schema.org/OutOfStock");
   assert.equal(zenOffer(buildProductJsonLd(() => "available")), "https://schema.org/InStock");

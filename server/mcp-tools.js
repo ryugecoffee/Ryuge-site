@@ -99,6 +99,21 @@ const TOOLS = [
     description: "未焙煎の豆を受注後焙煎で販売します。offer：生豆を確保して袋を販売に出す（1袋あたりの生豆 green_per_bag_g、既定125g）、pack：注文分を焙煎して袋詰めした、withdraw：販売から下げる。生豆は先に棚卸しが必要です。",
     input: schema({ action: str("offer / pack / withdraw", { enum: ["offer", "pack", "withdraw"] }), bean_id: beanId, sku: sku(PACK_SKUS), bags: int("袋数", { minimum: 1, maximum: 200 }),
       green_per_bag_g: int("offer のときの1袋あたりの生豆 g（105〜160、任意）", { minimum: 105, maximum: 160 }) }, ["action", "bean_id", "sku", "bags"], true) },
+  // ---- 閻魔 禅の深煎り（2026-12-16, server/zen-roast.js）: a fixed product; the beans, description and bags change here ----
+  { name: "get_zen_roast", title: "禅の深煎りの確認",
+    description: "閻魔 禅の深煎り（「今、飲んでほしい珈琲」・100g 1,000円・お一人様2袋まで）の、いま使っている豆・商品名・説明・産地と、販売可能袋数（sellable）・決済中（held）・販売済み（sold）、選べる豆の一覧（beanChoices）、最近の変更を返します。",
+    input: schema({}, [], false) },
+  { name: "set_zen_roast", title: "禅の深煎りの豆・説明の変更", write: true,
+    description: "閻魔 禅の深煎りに使う豆（bean）と商品説明を変えます。商品名・価格・購入制限・SKU・過去の注文・在庫は変わりません。豆を変えると、商品名の括弧内の銘柄・産地・精製などの情報がその豆のものになり、ストア・検索・Google の商品フィードにすぐ反映されます（日本語・英語・スペイン語）。" +
+      "説明は省略するとその豆から作った定型文になります（reset_description: true で定型文に戻す）。在庫（袋数）は set_zen_bags で別に設定します。",
+    input: schema({ bean: str("使う豆（get_zen_roast の beanChoices の名前。例：グアテマラ ケケスケス）", { maxLength: 60 }),
+      description_ja: str("商品説明（日本語、600字まで）", { maxLength: 600 }), description_en: str("商品説明（英語、600字まで）", { maxLength: 600 }),
+      description_es: str("商品説明（スペイン語、600字まで）", { maxLength: 600 }), reset_description: bool("true: 説明を豆から作る定型文に戻す"),
+      reason: str("理由（任意、300字まで）", { maxLength: 300 }) }, [], true) },
+  { name: "set_zen_bags", title: "禅の深煎りの販売可能袋数", write: true, destructive: true,
+    description: "閻魔 禅の深煎りの販売可能袋数を、指定した最終の数にします（加算ではありません。例：8 → 販売できる袋が8袋になる）。決済中の袋はそのまま確保され、販売済みの記録・過去の注文は変わりません。同じ操作を再送しても二重には増えません。生豆の入荷登録はしません。",
+    input: schema({ bags: int("販売可能にする袋数（最終の数、0〜200）", { minimum: 0, maximum: 200 }), note: str("メモ（任意、300字まで。例：生豆1,000g・120g→100g で8袋）", { maxLength: 300 }) },
+      ["bags"], true) },
   { name: "start_sale", title: "販売開始", write: true,
     description: "販売状態を管理する商品（COMING SOON のある商品）を「販売中」にします。販売できる袋（または受注後焙煎の袋）が1つ以上必要です。非公開の商品は先に unhide_product で再公開してください。",
     input: schema({ sku: sku(CONTROLLED, "販売状態を管理する商品の SKU") }, ["sku"], true) },
@@ -259,6 +274,7 @@ async function run(db, name, args, { grant, now = Date.now(), env = process.env,
     if (name === "get_products") return products(db, { now, env });
     if (name === "get_sales") return require("./factory-store-ops").overview(db, { from: a.from, to: a.to }, now);
     if (name === "get_orders") return require("./factory-store-ops").list(db, { view: a.view || "open", kind: a.kind || "all" }, now);
+    if (name === "get_zen_roast") return require("./zen-roast").overview(db, { now });
     return history(db, a);
   }
   if (!writeEnabled || grant.access !== "write") throw new ToolError("WRITE_NOT_ALLOWED");
@@ -284,6 +300,19 @@ async function run(db, name, args, { grant, now = Date.now(), env = process.env,
     if (dryRun) return { status: "PREVIEW", applied: false, tool: name, input: { order: a.order, action: a.action, kind: a.kind }, note: "何もしていません。dry_run なしで送ると実行します。" };
     if (name === "resend_shipping_mail") return ss.resendShippingMail(db, { order: a.order }, ctx);
     return ss.orderNotice(db, { order: a.order, kind: a.kind || "both", action: a.action }, ctx);
+  }
+  if (name === "set_zen_roast" || name === "set_zen_bags") {
+    const zen = require("./zen-roast");
+    try {
+      if (name === "set_zen_bags") return await zen.setBags(db, { bags: a.bags, requestId, actor, channel: CHANNEL, note: a.note || "" }, { now, dryRun });
+      if (a.reset_description === true && [a.description_ja, a.description_en, a.description_es].some((v) => v !== undefined)) throw new ToolError("INVALID_ARGUMENTS", { field: "reset_description / description_*" });
+      const description = a.reset_description === true ? null
+        : [a.description_ja, a.description_en, a.description_es].some((v) => v !== undefined) ? { ja: a.description_ja, en: a.description_en, es: a.description_es } : undefined;
+      return await zen.setRoast(db, { bean: a.bean, description, requestId, actor, channel: CHANNEL, reason: a.reason || "" }, { now, dryRun });
+    } catch (error) {
+      if (error instanceof zen.ZenRoastError) throw new ToolError(error.code, error.detail || undefined);
+      throw error;
+    }
   }
   if (name === "change_price" && (a.reset === true) === (a.price !== undefined)) throw new ToolError("INVALID_ARGUMENTS", { field: "price / reset" });
   if (name === "move_roasted_beans" && a.from === a.to) throw new ToolError("INVALID_ARGUMENTS", { field: "from / to" });
@@ -320,6 +349,13 @@ async function run(db, name, args, { grant, now = Date.now(), env = process.env,
 
 // What ChatGPT tells the CEO for the usual refusals (the code is always returned too).
 const HELP = {
+  INVALID_BEAN: "使う豆を指定してください（get_zen_roast の beanChoices の名前）。",
+  UNKNOWN_BEAN: "その豆は選べません。get_zen_roast の beanChoices から選んでください。",
+  AMBIGUOUS_BEAN: "当てはまる豆が複数あります（detail.candidates）。どの豆か CEO に確認してください。",
+  INVALID_DESCRIPTION: "商品説明は各言語600字までです。",
+  INVALID_BAGS: "袋数は0〜200の整数（最終の数）で指定してください。",
+  NOTHING_TO_CHANGE: "変更する内容がありません。",
+  ZEN_NOT_IN_SLOT: "禅の深煎りがおすすめ枠にないため、変更できません。",
   WRITE_NOT_ALLOWED: "この接続は確認のみです。記録・変更するには、管理画面の 設定 → ChatGPT との接続 で接続をやり直し、「確認と記録・変更」を選んでください。",
   REPEAT_SUSPECTED: "同じ内容の操作を10分以内にすでに行っています。二重登録の可能性があります。CEO に確認し、別の作業なら confirm_repeat: true で、同じ作業の再送なら同じ request_id で送ってください。",
   DUPLICATE_SUSPECTED: "同じ内容の記録がすでにあります。CEO に確認し、別の作業なら confirm_duplicate: true（焙煎・使用なら batch に回数）で送ってください。",
