@@ -258,9 +258,9 @@ function ZenTool({ onDone, onSignedOut }) {
     </div>
     <Status state={roast.state} />
     <div className="pb-form">
-      <Num label="販売できる袋数（最終の数）" value={bags} onChange={setBags} unit="袋" />
+      <Num label="販売できる袋数（最終の数・決済中を含む）" value={bags} onChange={setBags} unit="袋" />
       <label className="pb-field wide"><span>メモ</span><input type="text" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} placeholder="例：生豆1,000g・120g→100g で8袋" /></label>
-      <button type="button" className="subm-primary" disabled={bagsAction.state.busy || !Number.isInteger(n) || n < 0 || n > 200} onClick={() => window.confirm(`禅の深煎りの販売できる袋数を ${n} 袋にします（いまの ${z.bags.sellable} 袋に足すのではなく、${n} 袋に設定します。決済中の袋はそのまま）。`)
+      <button type="button" className="subm-primary" disabled={bagsAction.state.busy || !Number.isInteger(n) || n < 0 || n > 200} onClick={() => window.confirm(`禅の深煎りの袋数を ${n} 袋にします（いまの ${z.bags.sellable} 袋に足すのではなく、まだ売れていない袋を ${n} 袋に設定します${z.bags.held ? `。いま決済中の ${z.bags.held} 袋を含むため、すぐ販売できるのは ${Math.max(0, n - z.bags.held)} 袋` : ""}）。`)
         && bagsAction.run((requestId) => productApi.zenBags({ bags: n, note, requestId }), `販売できる袋数を ${n} 袋にしました。`)}>袋数を設定</button>
     </div>
     <Status state={bagsAction.state} />
@@ -340,7 +340,7 @@ function RoastToOrderTool({ p, bean, data, onDone, onSignedOut }) {
   async function offer() {
     const n = int(bags);
     if (!Number.isInteger(n) || n < 1) return;
-    if (!window.confirm(`${short(p.name)}：未焙煎のまま ${n} 袋を販売枠に入れます（生豆 ${n * int(perBag)} g を受注分として確保）${launch ? "。続けて「販売中」にします" : ""}。お客様には「ご注文後に焙煎・3営業日以内に発送」と表示されます。`)) return;
+    if (!window.confirm(`${short(p.name)}：未焙煎のまま ${n} 袋を販売枠に入れます（生豆 ${n * int(perBag)} g を受注分として確保）${launch ? "。続けて「販売中」にします" : ""}。`)) return;
     const r = await run((requestId) => beanApi.rtoOffer({ beanId: p.beanId, sku: p.sku, bags: n, greenPerBagG: int(perBag), requestId }), `${n} 袋を受注後焙煎で販売枠に入れました。`);
     if (r && launch) await run((requestId) => shippingApi.productStatus({ sku: p.sku, status: "on_sale", requestId }), `${n} 袋を受注後焙煎で販売開始しました（販売中）。`);
   }

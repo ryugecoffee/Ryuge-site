@@ -82,3 +82,13 @@ test("the admin page and ChatGPT can change the bean, the description and the ba
   assert.match(index, /require\("\.\/zen-roast"\)\.publicZen\(db\)/);
   assert.ok(index.indexOf('require("./zen-roast").applyApproved(db)') > 0 && index.indexOf('require("./zen-roast").applyApproved(db)') < index.indexOf("await orderMails.sweep({ findMissing: true });"));
 });
+
+test("the earlier address of 禅の深煎り is permanently redirected to /products/enma-zen, in every language", () => {
+  const { redirects } = JSON.parse(read("vercel.json"));
+  for (const pre of ["", "/en", "/es"]) {
+    assert.deepEqual(redirects.find((r) => r.source === `${pre}/products/enma-zen-andes-blue`), { source: `${pre}/products/enma-zen-andes-blue`, destination: `${pre}/products/enma-zen`, permanent: true });
+  }
+  // Nothing flows into the slot on its own any more: its bags are the number set (server/featured-stock.js).
+  assert.match(read("server", "featured-stock.js"), /if \(base\[featured\.product\]\?\.zenRoast === true\) return null;/);
+  assert.equal(require("./catalog").BASE_CATALOG["enma-zen-andes-blue"].zenRoast, true);
+});

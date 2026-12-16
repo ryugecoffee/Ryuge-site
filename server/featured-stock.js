@@ -177,6 +177,9 @@ async function returnEarlierFeatured(db, { featured = FEATURED, base = BASE_CATA
 // 定期便 bean keeps its own bags (it is never featuredOnly).
 async function forwardToFeatured(db, { featured = FEATURED, base = BASE_CATALOG, now = Date.now() } = {}) {
   if (base[featured.product]?.featuredOnly !== true) return null;
+  // 禅の深煎り (2026-12-16): its bags are a number set by the CEO (server/zen-roast.js setBags); nothing flows in on its own,
+  // so the number set is never exceeded by bags of another bean.
+  if (base[featured.product]?.zenRoast === true) return null;
   const { retryOnContention } = require("./coffee-subscription-records");
   return retryOnContention(() => db.runTransaction(async (tx) => {
     const [fromSnap, toSnap] = await Promise.all([tx.get(stockRef(db, featured.product)), tx.get(stockRef(db, featured.sku))]);

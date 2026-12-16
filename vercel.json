@@ -9,6 +9,21 @@
       "source": "/visit",
       "destination": "/products?utm_source=store&utm_medium=qr&utm_campaign=instore",
       "permanent": false
+    },
+    {
+      "source": "/products/enma-zen-andes-blue",
+      "destination": "/products/enma-zen",
+      "permanent": true
+    },
+    {
+      "source": "/en/products/enma-zen-andes-blue",
+      "destination": "/en/products/enma-zen",
+      "permanent": true
+    },
+    {
+      "source": "/es/products/enma-zen-andes-blue",
+      "destination": "/es/products/enma-zen",
+      "permanent": true
     }
   ],
   "headers": [

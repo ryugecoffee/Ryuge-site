@@ -430,11 +430,13 @@ test("review: a refunded 禅の深煎り bag moves on into the slot; orders of a
   const early = fakeFirestore({ [`inventory/${SOURCE}`]: { ready: 15, held: 0, sold: 0 } });
   assert.equal(await forwardToFeatured(early), null);
   assert.equal(stock(early, SKU), undefined);
-  // A refund put 1 bag back on the regular 禅の深煎り record: it moves into the slot; held bags stay.
+  // 2026-12-16: 禅の深煎り's bags are a number the CEO sets (server/zen-roast.js): a bag back on its regular record stays there.
   const db = fakeFirestore({ [`inventory/${SOURCE}`]: { ready: 2, held: 1, sold: 0 }, [`inventory/${SKU}`]: { ready: 14, held: 0, sold: 3 } });
-  assert.deepEqual(await forwardToFeatured(db), { from: SOURCE, to: SKU, applied: true, quantity: 1 });
-  assert.deepEqual([stock(db, SOURCE), stock(db, SKU)], [{ ready: 1, held: 1, sold: 0 }, { ready: 15, held: 0, sold: 3 }]);
-  assert.equal(await forwardToFeatured(db), null, "nothing free: nothing written");
+  assert.equal(await forwardToFeatured(db), null);
+  assert.deepEqual([stock(db, SOURCE), stock(db, SKU)], [{ ready: 2, held: 1, sold: 0 }, { ready: 14, held: 0, sold: 3 }]);
+  // Another coffee sold only through the slot would still be forwarded (the earlier rule, kept for it).
+  const { zenRoast: _z, ...plain } = BASE_CATALOG[SOURCE];
+  assert.deepEqual(await forwardToFeatured(db, { base: { ...BASE_CATALOG, [SOURCE]: plain } }), { from: SOURCE, to: SKU, applied: true, quantity: 1 });
   // A coffee that is also a regular product (e.g. Guatemala in the slot) keeps its own bags (定期便).
   const guatemalaSlot = withFeatured(BASE_CATALOG, { ...CONFIG, product: GUATEMALA }).featured;
   const g = fakeFirestore({ [`inventory/${GUATEMALA}`]: { ready: 5, held: 0, sold: 0 }, [`inventory/${OLD_SKU}`]: { ready: 1, held: 0, sold: 0 } });

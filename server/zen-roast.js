@@ -32,7 +32,7 @@ const TTL_MS = 15 * 1000;
 // Guatemala Quequesques and the sellable bags are set to 8 (1,000 g of green beans, 120 g of green beans per 100 g bag),
 // a final number, not added to what was there. No arrival of green beans is registered.
 const APPROVED_CHANGES = Object.freeze([
-  { id: "2026-12-16-guatemala-quequesques", bean: "enma-quequesques", bags: 8,
+  { id: "2026-12-16-guatemala-quequesques", bean: "enma-quequesques", bags: 8, notAfter: "2026-12-23T00:00:00+09:00",
     note: "CEO 2026-12-16: 禅の深煎りの豆をペルーからグアテマラ ケケスケスへ。生豆の残り1,000g（120g→100g）で販売可能8袋（最終数）" },
 ]);
 
@@ -142,9 +142,11 @@ async function setRoast(db, { bean, description, requestId, actor, channel, reas
   return result;
 }
 
-// ---- The sellable bags: a final number -------------------------------------------------------------------------------
-// Sets inventory/{slot SKU} so that sellable (ready − held) is `bags`: bags held by checkouts in progress stay held (never
-// sold twice, never taken away from a payment under way); sold bags and every past record stay. One transaction with its
+// ---- The bags: a final number --------------------------------------------------------------------------------------------
+// Sets inventory/{slot SKU} so that the unsold bags (ready: what can still be sold, including bags a checkout holds right now)
+// are `bags`, the number that can really be roasted. A checkout under way keeps its bag (never taken away, never sold twice);
+// if it is given up, its bag is back within the same number, never on top of it. Fewer than the bags held now: refused
+// (BELOW_HELD). Sold bags and every past record stay. One transaction with its
 // audit entry (inventoryAdjustments/{requestId}); the same request is applied once, and sending it again never adds bags.
 async function setBags(db, { bags, requestId, actor, channel, note = "" }, { now = Date.now(), dryRun = false, catalog = CATALOG, featured = FEATURED } = {}) {
   const sku = zenSku(catalog, featured);
@@ -166,17 +168,19 @@ async function setBags(db, { bags, requestId, actor, channel, note = "" }, { now
     const d = inv.exists ? inv.data() || {} : { ready: 0, held: 0, sold: 0 };
     if (![d.ready, d.held, d.sold].every((n) => Number.isSafeInteger(n) && n >= 0) || d.held > d.ready) fail("INVALID_INVENTORY_STATE", 409);
     const before = { ready: d.ready, held: d.held, sold: d.sold };
-    const after = { ...before, ready: d.held + bags };
+    if (bags < d.held) fail("BELOW_HELD", 409, { held: d.held });
+    const after = { ...before, ready: bags };
     const delta = after.ready - before.ready;
-    if (dryRun) return { sku, applied: false, dryRun: true, before: { ...before, sellable: before.ready - before.held }, after: { ...after, sellable: bags }, delta };
+    if (dryRun) return { sku, applied: false, dryRun: true, before: { ...before, sellable: before.ready - before.held }, after: { ...after, sellable: bags - d.held }, delta };
     const at = new Date(now);
     if (delta !== 0) {
       if (inv.exists) tx.update(invRef, { ready: after.ready });
       else tx.create(invRef, { ...after, createdAt: at, createdBy: "zen-roast:set" });
     }
     tx.create(adjRef, { sku, action: delta > 0 ? "stock_in" : delta < 0 ? "stock_out" : "set_unchanged", quantity: Math.abs(delta), delta, target: bags, reason: "set",
-      note: note.trim(), actor, requestId, before, after, remaining: bags, channel: `zen-roast:${channel}`, createdAt: at });
-    return { sku, applied: delta !== 0, delta, sellable: bags, before: { ...before, sellable: before.ready - before.held }, after: { ...after, sellable: bags } };
+      note: note.trim(), actor, requestId, before, after, remaining: bags - d.held, channel: `zen-roast:${channel}`, createdAt: at });
+    return { sku, applied: delta !== 0, delta, bags, held: d.held, sellable: bags - d.held, before: { ...before, sellable: before.ready - before.held },
+      after: { ...after, sellable: bags - d.held } };
   }));
 }
 
@@ -204,6 +208,8 @@ async function applyApproved(db, { now = Date.now(), list = APPROVED_CHANGES } =
   for (const item of list) {
     const markRef = db.collection(APPROVED).doc(item.id);
     if ((await markRef.get()).exists) { results.push({ id: item.id, applied: false, reason: "ALREADY_APPLIED" }); continue; }
+    // A change that could not be applied in its week is never applied later (it would overwrite what the CEO set since).
+    if (item.notAfter && now > Date.parse(item.notAfter)) { results.push({ id: item.id, applied: false, reason: "EXPIRED" }); continue; }
     try {
       const actor = "approved:ceo-2026-12-16";
       const roast = await setRoast(db, { bean: item.bean, requestId: `approved-zen-roast-${item.id}`, actor, channel: "approved", reason: item.note }, { now });

@@ -566,13 +566,13 @@ if (INVENTORY_ENABLED) {
       try {
         const results = await require("./zen-roast").applyApproved(db);
         console.log("Zen roast (approved):", JSON.stringify(results));
-        if (results.some((r) => !r.applied && r.reason !== "ALREADY_APPLIED") && attempt < 5) setTimeout(() => applyZen(attempt + 1), 60 * 1000).unref?.();
+        if (results.some((r) => !r.applied && !["ALREADY_APPLIED", "EXPIRED"].includes(r.reason)) && attempt < 5) setTimeout(() => applyZen(attempt + 1), 60 * 1000).unref?.();
       } catch (error) {
         console.error("Zen roast (approved) failed:", String(error?.message || "").slice(0, 120));
         if (attempt < 5) setTimeout(() => applyZen(attempt + 1), 60 * 1000).unref?.();
       }
     };
-    await applyZen(1);
+    if (INVENTORY_ENABLED) await applyZen(1); // the bags are counted stock: only where inventory is on
     // Orders the CEO had completed without any mail (server/order-completion.js APPROVED_COMPLETIONS), once, before the sweep.
     // Retried (up to 5 times, a minute apart) when one could not be applied for a passing reason; each order completes once.
     const applyCompletions = async (attempt) => {
@@ -730,7 +730,11 @@ app.post("/internal/orders/refund", async (req, res) => {
 const storeProductSettings = () => Promise.all([
   productSettings.current(db).then((s) => productSettings.publicSettings(s)).catch(() => ({})),
   require("./zen-roast").publicZen(db).catch(() => ({})),
-]).then(([settings, zen]) => ({ ...settings, ...zen }));
+]).then(([settings, zen]) => {
+  const out = { ...settings };
+  for (const [sku, s] of Object.entries(zen)) out[sku] = { ...(out[sku] || {}), ...s };
+  return out;
+});
 app.get("/inventory/availability", async (req, res) => {
   if (!INVENTORY_ENABLED) return res.json({ enabled: false, productSettings: await storeProductSettings() });
   reconcileSoon();

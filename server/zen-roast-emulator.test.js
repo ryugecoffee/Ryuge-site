@@ -75,34 +75,40 @@ test("the bean and description: changed without code, recorded, applied once, re
   assert.equal((await db.collection("beanStock").doc("guatemala-quequesques").get()).data().greenG, 1000, "no arrival registered");
 });
 
-test("the sellable bags: a final number, never added to, never below what checkouts hold, once per request", { skip }, async () => {
+test("the bags: a final number of unsold bags (checkouts under way included), never added to, never below what they hold, once per request", { skip }, async () => {
   await clear();
-  // 2 bags held by checkouts in progress: they stay held; sellable becomes exactly the number asked.
+  // 2 bags held by checkouts in progress: they keep them, and they count within the 8 (8 can be roasted in all).
   await db.collection("inventory").doc(SKU).set({ ready: 15, held: 2, sold: 4 });
   const preview = await zen.setBags(db, { bags: 8, requestId: rid(), actor: STAFF, channel: "shop-admin" }, { now: NOW, dryRun: true });
-  assert.deepEqual([preview.applied, preview.before.sellable, preview.after.sellable], [false, 13, 8]);
+  assert.deepEqual([preview.applied, preview.before.sellable, preview.after.sellable], [false, 13, 6]);
   assert.deepEqual(await inv(SKU), { ready: 15, held: 2, sold: 4 }, "a preview writes nothing");
   const req = rid();
   const r = await zen.setBags(db, { bags: 8, requestId: req, actor: STAFF, channel: "shop-admin", note: "生豆1,000g" }, { now: NOW });
-  assert.deepEqual([r.applied, r.delta, r.sellable], [true, -5, 8]);
-  assert.deepEqual(await inv(SKU), { ready: 10, held: 2, sold: 4 });
+  assert.deepEqual([r.applied, r.delta, r.bags, r.sellable], [true, -7, 8, 6]);
+  assert.deepEqual(await inv(SKU), { ready: 8, held: 2, sold: 4 });
+  // A checkout given up (server/inventory.js only lowers held): its bag is back within the 8, never on top of it.
+  await db.collection("inventory").doc(SKU).update({ held: 0 });
+  assert.equal((await inv(SKU)).ready - (await inv(SKU)).held, 8);
+  await db.collection("inventory").doc(SKU).update({ held: 2 });
+  // Fewer than the bags held now: refused (a payment under way is never taken away).
+  await assert.rejects(zen.setBags(db, { bags: 1, requestId: rid(), actor: STAFF, channel: "shop-admin" }, { now: NOW }), { code: "BELOW_HELD" });
   // Sent again (a retry): nothing added.
   const again = await zen.setBags(db, { bags: 8, requestId: req, actor: STAFF, channel: "shop-admin", note: "生豆1,000g" }, { now: NOW });
   assert.deepEqual([again.applied, again.replay], [false, true]);
-  assert.deepEqual(await inv(SKU), { ready: 10, held: 2, sold: 4 });
-  // The same number under a new request: still 8 sellable (a final number, not +8).
+  assert.deepEqual(await inv(SKU), { ready: 8, held: 2, sold: 4 });
+  // The same number under a new request: still 8 (a final number, not +8).
   const same = await zen.setBags(db, { bags: 8, requestId: rid(), actor: STAFF, channel: "shop-admin" }, { now: NOW });
   assert.deepEqual([same.applied, same.delta], [false, 0]);
-  assert.deepEqual(await inv(SKU), { ready: 10, held: 2, sold: 4 });
+  assert.deepEqual(await inv(SKU), { ready: 8, held: 2, sold: 4 });
   // Many at once with different numbers: each a transaction; the result is one of them, never a sum.
   await Promise.all([3, 5, 7].map((n) => zen.setBags(db, { bags: n, requestId: rid(), actor: STAFF, channel: "shop-admin" }, { now: NOW })));
   const after = await inv(SKU);
-  assert.ok([3, 5, 7].includes(after.ready - after.held), JSON.stringify(after));
+  assert.ok([3, 5, 7].includes(after.ready), JSON.stringify(after));
   assert.equal(after.held, 2);
   assert.equal(after.sold, 4, "sales history untouched");
   // Audited like every bag change.
   const adj = (await db.collection("inventoryAdjustments").get()).docs.map((d) => d.data()).filter((a) => a.sku === SKU);
-  assert.ok(adj.some((a) => a.target === 8 && a.delta === -5 && a.before.ready === 15 && a.after.ready === 10 && a.note === "生豆1,000g"));
+  assert.ok(adj.some((a) => a.target === 8 && a.delta === -7 && a.before.ready === 15 && a.after.ready === 8 && a.note === "生豆1,000g"));
   // Refused: out of range, not an integer, a 受注後焙煎 offer open.
   for (const bad of [-1, 201, 2.5, "8"]) await assert.rejects(zen.setBags(db, { bags: bad, requestId: rid(), actor: STAFF, channel: "shop-admin" }, { now: NOW }), { code: "INVALID_BAGS" });
   await db.collection("roastToOrder").doc(SKU).set({ open: 1 });
@@ -117,6 +123,9 @@ test("after deploy: the approved change (Guatemala, 8 bags) runs once, also when
   assert.deepEqual(first.map((r) => [r.applied, r.bean, r.sellable]), [[true, "enma-quequesques", 8]]);
   assert.deepEqual(await inv(SKU), { ready: 8, held: 0, sold: 4 });
   assert.equal((await zen.current(db, { fresh: true })).bean, "enma-quequesques");
+  // Past its week, an approved change is never applied (it would overwrite what the CEO set since).
+  const late = await zen.applyApproved(db, { now: Date.parse("2026-12-24T00:00:00+09:00"), list: [{ ...zen.APPROVED_CHANGES[0], id: "late-one" }] });
+  assert.deepEqual(late.map((r) => r.reason), ["EXPIRED"]);
   // A checkout then holds 1, the process restarts: nothing is set again.
   await db.collection("inventory").doc(SKU).update({ held: 1 });
   const second = await zen.applyApproved(db, { now: NOW + 60e3 });
