@@ -83,6 +83,9 @@ const ISSUE_TEXT = {
   INVALID_TRACKING_NUMBER: "追跡番号の形が正しくありません（英数字6〜30文字）。",
   SUBSCRIPTION_METHOD: "定期便に国際エアパケットは使えません。",
   TOO_MANY: `一度に${MAX_ITEMS}件までです。分けてください。`,
+  ORDER_NUMBER_REQUIRED: "対応完了は注文番号（R-から始まる8文字）で指定してください（商品名だけでは選べません）。",
+  NOT_COMPLETABLE: "この注文は対応完了にできません（返金済み・未決済）。",
+  MAIL_SENDING: "この注文のメールがちょうど送信中です。1分ほど待ってからもう一度お試しください（何もしていません）。",
 };
 const CONFIRMABLE = new Set(["TRACKING_FORMAT_UNUSUAL", "TRACKING_CHECK_DIGIT", "TRACKING_IN_USE", "DUPLICATE_IN_REQUEST"]);
 
@@ -94,7 +97,7 @@ async function loadOrders(db) {
     const o = d.data();
     const f = o.fulfillment || {};
     return { kind: "order", id: d.id, ref: of.ref(d.id), state: of.stateOf(o), blockers: of.blockers(o), method: f.method || null,
-      trackingNumber: f.trackingNumber || null, livemode: o.livemode === true,
+      trackingNumber: f.trackingNumber || null, livemode: o.livemode === true, completed: Boolean(f.completedWithoutMail),
       items: (o.items || []).map((i) => ({ id: i.id, name: names[i.id] || i.id, quantity: i.quantity })) };
   });
 }
@@ -334,7 +337,8 @@ async function addTracking(db, { items, request_id: base, dry_run: dryRun = fals
   if (!Array.isArray(items) || !items.length) fail("INVALID_ARGUMENTS");
   if (items.length > MAX_ITEMS) fail("TOO_MANY");
   const rows = await loadOrders(db);
-  const shippedWithout = (r) => r.state === "shipped" && !r.trackingNumber;
+  // An order completed without mail is never picked by a product name (its number must be said).
+  const shippedWithout = (r) => r.state === "shipped" && !r.trackingNumber && !r.completed;
   const plan = [];
   const seenNumbers = new Set();
   const seenTargets = new Set();
@@ -450,5 +454,56 @@ async function orderNotice(db, { order, kind = "both", action }, ctx) {
     note: "unchanged は、その通知の状態では操作できなかったものです（送信済み・確認済みなど。二重送信はしません）。status が今の状態です。" };
 }
 
+// ---- メールを送信せずに対応完了（2026-12-16, server/order-completion.js） ---------------------------------------------
+// items: [{ order, method? }]. Each order by its number, in the CEO's words. No mail to anyone; no method or tracking number is
+// made up (method only when the CEO said it). One unclear item stops the whole batch, as for shipping.
+async function completeOrders(db, { items, request_id: base, dry_run: dryRun = false, note = "" }, ctx) {
+  needsInstruction(ctx);
+  if (!Array.isArray(items) || !items.length) fail("INVALID_ARGUMENTS");
+  if (items.length > MAX_ITEMS) fail("TOO_MANY");
+  const oc = require("./order-completion");
+  const rows = await loadOrders(db);
+  const plan = [];
+  const seen = new Set();
+  for (const item of items) {
+    const out = { input: labelOf(item), outcome: "ready", issues: [] };
+    plan.push({ item, out });
+    if (!item.order) { out.issues.push(issueOf("ORDER_NUMBER_REQUIRED")); continue; }
+    if (item.method) { try { notice.validMethod(item.method); } catch { out.issues.push(issueOf("INVALID_SHIPPING_METHOD")); } }
+    const found = resolve(rows.filter((r) => r.kind === "order"), { order: item.order }, () => false);
+    if (found.issue) { out.issues.push(issueOf(found.issue, found.candidates ? { candidates: found.candidates } : {})); continue; }
+    const row = found.row;
+    plan[plan.length - 1].row = row;
+    Object.assign(out, { ref: row.ref, items: row.items.map((i) => `${i.name}×${i.quantity}`), status: row.state });
+    if (seen.has(row.id)) out.issues.push(issueOf("DUPLICATE_ORDER_IN_REQUEST"));
+    seen.add(row.id);
+    if (row.blockers.includes("REFUNDED") || row.blockers.includes("NOT_PAID")) out.issues.push(issueOf("NOT_COMPLETABLE", { blockers: row.blockers }));
+    if (!namedInWords(row, ctx)) out.issues.push(issueOf("NOT_IN_INSTRUCTION"));
+    const done = await db.collection(oc.COMPLETIONS).doc(row.id).get();
+    if (done.exists && !out.issues.length) out.outcome = "already_completed";
+  }
+  for (const p of plan) if (p.out.issues.length) p.out.outcome = "needs_confirmation";
+  if (plan.some((p) => p.out.outcome === "needs_confirmation") || dryRun) {
+    const r = finish(plan.map((p) => p.out), dryRun);
+    if (dryRun && r.status === "PREVIEW") r.note = "まだ何もしていません。dry_run なしで送ると、メールを一切送らずに対応完了にします（店舗・お客様とも送信なし）。";
+    return r;
+  }
+  for (const p of plan) {
+    if (p.out.outcome === "already_completed") { Object.assign(p.out, { mailsSent: 0, note: "すでに対応完了です（何も変えていません）。" }); continue; }
+    try {
+      const r = await oc.completeWithoutMail(db, { orderId: p.row.id, requestId: itemKey(ctx, base, p.row.id), actor: ctx.actor, note, method: p.item.method || null,
+        source: "mcp" }, { now: ctx.now });
+      Object.assign(p.out, { outcome: r.alreadyCompleted ? "already_completed" : r.replay ? "completed_before_same_request" : "completed",
+        notices: r.notices || null, shippedMail: r.shippedMail || null, method: r.method || null, trackingNumber: r.trackingNumber || null, mailsSent: 0 });
+    } catch (error) {
+      Object.assign(p.out, { outcome: "refused", issues: [issueOf(error.code || "FAILED", error.detail ? { detail: error.detail } : {})] });
+      if (!error.code) ctx.log?.error?.("Chat completion failed:", String(error?.message || "").slice(0, 120));
+    }
+  }
+  const r = finish(plan.map((p) => p.out), false);
+  r.mail = "メールは送信していません（店舗への通知・お客様へのメール・再送とも）。";
+  return r;
+}
+
 module.exports = { MAX_ITEMS, ISSUE_TEXT, MAIL_TEXT, CONFIRMABLE, ShopShippingError, orderKey, compact, words, resolve, inInstruction, pairedAsSaid, confirmedBy, loadOrders,
-  ship, addTracking, resendShippingMail, orderNotice };
+  ship, addTracking, resendShippingMail, orderNotice, completeOrders };

@@ -184,7 +184,8 @@ async function addTracking(db, { orderId, requestId, actor, trackingNumber, meth
     const email = String(order.customer?.email || "").trim();
     const live = order.livemode === true;
     let mail;
-    if (notify === false || sameNumber) mail = "not_requested";
+    // An order completed without mail (server/order-completion.js) never mails the customer afterwards either.
+    if (notify === false || sameNumber || f.completedWithoutMail) mail = "not_requested";
     else if (!email) mail = "no_email";
     else if (!live) mail = "skipped_test";
     else if (shippedClaim.exists && ["failed", "sending"].includes(shippedClaim.status)) mail = shippedClaim.status === "failed" ? "with_shipped_mail_resend" : "shipped_mail_pending";
@@ -240,6 +241,8 @@ async function resendOrderMail(db, { orderId }, { sendMail, log = console } = {}
   if (!ORDER_ID_RE.test(String(orderId || ""))) fail("INVALID_ORDER");
   const order = (await db.collection(ORDERS).doc(orderId).get()).data();
   if (!order) fail("UNKNOWN_ORDER", 404);
+  // Completed without mail (server/order-completion.js): no mail of this order is ever sent again.
+  if (order.fulfillment?.completedWithoutMail) fail("MAIL_NOT_FAILED", 409);
   const to = String(order.customer?.email || "").trim();
   if (await notice.claimRetry(db, `order_${orderId}`)) {
     return { orderId, mail: "shipped", mailStatus: await sendShippedMail(db, { orderId, to, order }, sendMail, log) };
@@ -289,6 +292,8 @@ async function workList(db, { view = "open" } = {}, { now = Date.now() } = {}) {
       shippedAt: f.shippedAt ? toMs(f.shippedAt) : null, mail: state === "shipped" ? mails[`order_${o.id}`] || null : null,
       aimDay: nextDay(paidDay), shipBy, late: state !== "shipped" && !isEarlier(o) && Boolean(shipBy) && jstDay(now) > shipBy,
       blockers: blockers(o), warnings: warnings(o), notice: notices[o.id] || null,
+      // メールを送信せずに対応完了 (server/order-completion.js): when, by whom (no mail was sent).
+      completed: f.completedWithoutMail ? { at: toMs(f.completedWithoutMail.at), by: f.completedWithoutMail.by, source: f.completedWithoutMail.source || null } : null,
     };
   });
   const shown = rows.filter((r) => view === "all" || (!r.blockers.includes("EARLIER_ORDER")

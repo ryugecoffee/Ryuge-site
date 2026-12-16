@@ -159,6 +159,20 @@ const TOOLS = [
     input: schema({ order: str("注文番号（R-から始まる8文字）", { maxLength: 40 }), action: str("checked / resend", { enum: ["checked", "resend"] }),
       kind: str("admin / customer / both（省略：both）", { enum: ["admin", "customer", "both"] }),
       ceo_instruction: str("CEO の指示の文（そのまま。注文番号を含む）", { maxLength: 2000 }) }, ["order", "action", "ceo_instruction"], true) },
+  // ---- メールを送信せずに対応完了（2026-12-16, server/order-completion.js） ----
+  { name: "complete_orders", title: "メールを送信せずに対応完了", write: true,
+    description: "すでに対応済み（発送・受け取り済み、または別の方法で対応済み）の注文を、メールを一切送らずに「対応完了」にします（最大20件）。店舗への通知・お客様へのメール・再送は発生しません。" +
+      "注文は発送済みになり、未対応の一覧・発送期限の確認・毎日の【要確認】メールの対象から外れます。注文の通知（新規注文メール・確認メール）は確認済みになります（以前の方式で記録がない注文も可）。" +
+      "配送方法や追跡番号が分からないときは入れないでください（架空の情報は登録しません）。決済・売上・在庫は変わりません。1つの注文は1回だけ完了します（もう一度送っても何も変わりません）。" +
+      "注文は注文番号で指定し、ceo_instruction に CEO の指示の文（注文番号を含む）をそのまま入れてください。1件でも曖昧ならどの注文にも何もせず NEEDS_CONFIRMATION を返します。",
+    input: schema({
+      items: { type: "array", minItems: 1, maxItems: 20, description: "対応完了にする注文（1件ずつ）", items: { type: "object", additionalProperties: false, required: ["order"], properties: {
+        order: str("注文番号（例 R-2EHK2W1Y）。CEO が言ったとおり", { maxLength: 40 }),
+        method: str("配送方法（CEO が言ったときだけ。分からなければ入れない）", { enum: Object.keys(require("./shipping-notice").METHODS) }),
+      } } },
+      note: str("メモ（任意、300字まで。例：対応済み・商品受取済み）", { maxLength: 300 }),
+      ceo_instruction: str("CEO の指示の文（そのまま。注文番号を含む）", { maxLength: 2000 }),
+    }, ["items", "ceo_instruction"], true) },
 ];
 const BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 
@@ -254,6 +268,11 @@ async function run(db, name, args, { grant, now = Date.now(), env = process.env,
   const requestId = `mcp-${grantKey.slice(0, 8)}-${a.request_id}`;
   const dryRun = a.dry_run === true;
   const opts = { requestId, actor, channel: CHANNEL, now };
+  // No mail sender is needed or passed: this tool sends nothing (server/order-completion.js).
+  if (name === "complete_orders") {
+    const ctx = { actor, now, keyPrefix: `mcp-${grantKey.slice(0, 8)}`, instruction: a.ceo_instruction ?? null, requireInstruction: true, log: shipping?.log || console };
+    return require("./shop-shipping").completeOrders(db, { items: a.items, request_id: a.request_id, dry_run: dryRun, note: a.note || "" }, ctx);
+  }
   if (tool.shipping) {
     // The shop's mail and notices (server/index.js); without them nothing is shipped (a customer would get no mail).
     if (!shipping?.sendMail) throw new ToolError("SHIPPING_UNAVAILABLE");

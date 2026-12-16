@@ -561,6 +561,20 @@ if (INVENTORY_ENABLED) {
     } catch (error) {
       console.error("Order notices (approved resends) failed:", String(error?.message || "").slice(0, 120));
     }
+    // Orders the CEO had completed without any mail (server/order-completion.js APPROVED_COMPLETIONS), once, before the sweep.
+    // Retried (up to 5 times, a minute apart) when one could not be applied for a passing reason; each order completes once.
+    const applyCompletions = async (attempt) => {
+      try {
+        const results = await require("./order-completion").applyApprovedCompletions(db);
+        console.log("Order completions (approved, no mail):", JSON.stringify(results));
+        if (results.some((r) => !r.applied && !["ALREADY_COMPLETED", "ALREADY_APPLIED", "NOT_FOUND", "AMBIGUOUS", "NOT_COMPLETABLE"].includes(r.reason)) && attempt < 5)
+          setTimeout(() => applyCompletions(attempt + 1), 60 * 1000).unref?.();
+      } catch (error) {
+        console.error("Order completions (approved) failed:", String(error?.message || "").slice(0, 120));
+        if (attempt < 5) setTimeout(() => applyCompletions(attempt + 1), 60 * 1000).unref?.();
+      }
+    };
+    await applyCompletions(1);
     await orderMails.sweep({ findMissing: true });
     await orderMails.checkMail().catch((error) => console.error("Mail account check failed:", String(error?.message || "").slice(0, 120)));
   };

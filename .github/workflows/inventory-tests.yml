@@ -165,6 +165,11 @@ on:
       - 'vite.config.js'
       - 'server/product-pages.test.js'
       - 'server/store-cards.test.js'
+      # メールを送信せずに対応完了・旧注文の確認済み (2026-12-16)
+      - 'server/order-completion*'
+      - 'src/components/CompleteWithoutMailButton.jsx'
+      - 'src/components/OrderNoticePanel.jsx'
+      - 'server/coffee-subscription-fulfillment.js'
 permissions:
   contents: read
 jobs:
@@ -242,6 +247,7 @@ jobs:
           server/product-settings.js server/mcp-oauth.js server/mcp-server.js server/mcp-tools.js server/shop-shipping.js src/pages/AdminConnectPage.jsx src/lib/productSettings.js
           src/components/admin src/lib/shopAdmin.js src/lib/beanAdmin.js src/lib/subscriptionShippingAdmin.js
           src/lib/productRoutes.js src/lib/productSeo.js src/components/ScrollToTop.jsx scripts/prerender.mjs scripts/sitemap.mjs vite.config.js
+          server/order-completion.js src/components/CompleteWithoutMailButton.jsx src/components/OrderNoticePanel.jsx
           server/*.test.js
       - name: Build site preview
         run: npm run build
@@ -256,7 +262,7 @@ jobs:
         run: >
           npx --yes firebase-tools@13.35.1 emulators:exec --only firestore
           --project demo-ryuge-inventory
-          "node --test --test-concurrency=1 server/inventory-firestore-emulator.test.js server/coffee-subscription-emulator.test.js server/coffee-subscription-fulfillment-emulator.test.js server/order-fulfillment-emulator.test.js server/factory-store-ops-emulator.test.js server/sale-status-emulator.test.js server/bean-stock-emulator.test.js server/mcp-emulator.test.js server/order-mails-emulator.test.js server/shop-shipping-emulator.test.js"
+          "node --test --test-concurrency=1 server/inventory-firestore-emulator.test.js server/coffee-subscription-emulator.test.js server/coffee-subscription-fulfillment-emulator.test.js server/order-fulfillment-emulator.test.js server/factory-store-ops-emulator.test.js server/sale-status-emulator.test.js server/bean-stock-emulator.test.js server/mcp-emulator.test.js server/order-mails-emulator.test.js server/shop-shipping-emulator.test.js server/order-completion-emulator.test.js"
       # Factory orders and shipping, notices (2026-11-22): their own step, so the unit test list above stays as it is.
       - name: Unit tests (Factory store operations and notices)
         run: node --test server/factory-store-ops.test.js
@@ -281,5 +287,8 @@ jobs:
       # 商品ごとの URL・SEO・静的 HTML・サイトマップ・ストアの新レイアウト (2026-12-16): its own step.
       - name: Unit tests (product pages and SEO)
         run: node --test server/product-pages.test.js
+      # メールを送信せずに対応完了 (2026-12-16): its own step.
+      - name: Unit tests (order completion without mail)
+        run: node --test server/order-completion.test.js
       - name: Build output has every product page
         run: test -f dist/app.html && test -f dist/products/enma-karamo/index.html && test -f dist/en/products/enma-karamo/index.html && test -f dist/es/index.html

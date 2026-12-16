@@ -465,6 +465,8 @@ function createRouter({ getDb, getStripe = () => null, notify = async () => {}, 
   require("./coffee-subscription-email-cancel").addRoutes(router, { getDb, getStripe, sendMail, env, clock, log });
   // Store orders on the same page, behind the same staff sign-in (server/order-fulfillment.js).
   require("./order-fulfillment").addRoutes(router, { getDb, sendMail, clock, log, onMailFailed });
+  // メールを送信せずに対応完了 (server/order-completion.js, 2026-12-16): no mail sender is passed.
+  require("./order-completion").addRoutes(router, { getDb, clock, log });
   // Each order's notices (the shop's mail, the customer's receipt): state, send again, confirmed (server/order-mails.js).
   if (orderMails) orderMails.addRoutes(router);
   // 商品の販売状態 (販売中・売り切れ・COMING SOON) and roasted stock, behind the same staff sign-in (server/sale-status.js).

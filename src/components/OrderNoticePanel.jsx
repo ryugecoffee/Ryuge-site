@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { NOTICE_KIND_TEXT, NOTICE_TEXT, errorText, shippingApi } from "../lib/subscriptionShippingAdmin";
+import CompleteWithoutMailButton from "./CompleteWithoutMailButton";
 
 // Order notices (server/order-mails.js, 2026-12-05): for every paid order, whether the shop's "new order" mail and the
 // customer's receipt went out. Read from the order records, so it works even when the mail account is down. Failed mails
@@ -96,6 +97,8 @@ export default function OrderNoticePanel({ onSignedOut }) {
                 <Mail o={o} kind="admin" onChanged={load} onSignedOut={onSignedOut} />
                 <Mail o={o} kind="customer" onChanged={load} onSignedOut={onSignedOut} />
               </dl>
+              {o.problems.length > 0 && !o.completed && ["paid", "partially_refunded"].includes(o.paymentStatus)
+                && <CompleteWithoutMailButton order={o} onDone={load} onSignedOut={onSignedOut} />}
             </li>
           ))}
         </ul>
