@@ -10,7 +10,12 @@
   gtag('js', new Date());
   // Only the production site reports to GA4: preview and sandbox builds (Stripe test mode) send nothing.
   // page_view is sent by the app on every route (src/lib/analytics.js pageview), so config does not send one too.
-  if (/(^|\.)ryuge\.biz$/.test(location.hostname)) gtag('config', 'G-R1FTS64TB1', { send_page_view: false });
+  // Staff pages (/admin, /internal) send nothing either (src/lib/analytics.js checks the path on every event too).
+  var gaStaffPage = /^\/(?:admin|internal)(?:\/|$)/.test(location.pathname);
+  if (/(^|\.)ryuge\.biz$/.test(location.hostname)) {
+    if (gaStaffPage) window['ga-disable-G-R1FTS64TB1'] = true;
+    else gtag('config', 'G-R1FTS64TB1', { send_page_view: false });
+  }
   else window['ga-disable-G-R1FTS64TB1'] = true;
 </script>
     <meta charset="UTF-8" />

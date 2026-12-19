@@ -766,3 +766,57 @@ html[lang="es"] .oriori-services-grid .oriori-service-copy h3 {
   -webkit-line-clamp: 3;
   overflow: hidden;
 }
+
+/* Product discovery: keep the existing compact hero and washi storefront. */
+/* Every hero link: a 44px tap target, its text centred (the primary one sets the row's height). */
+.store-jump a {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+.store-jump a.store-jump-primary {
+  background: #f6f2ea;
+  color: #1f1b18;
+  border-color: #f6f2ea;
+  font-weight: 600;
+}
+.store-jump a.store-jump-primary:hover,
+.store-jump a.store-jump-primary:focus-visible {
+  background: #fff;
+  color: #1f1b18;
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.store-purchase-guide {
+  background: var(--washi);
+  color: var(--sumi);
+  padding: 14px clamp(16px, 5vw, 64px);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px 24px;
+  border-bottom: 1px solid var(--washi-deep);
+}
+.store-entry-link, .store-shipping-link {
+  color: var(--sumi);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.store-entry-link { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.store-entry-link > span { color: var(--sumi-soft); font-size: 12px; }
+.store-entry-link strong { text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
+.store-shipping-link { text-decoration: underline; text-underline-offset: 3px; }
+.store-entry-link:focus-visible, .store-shipping-link:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+.enma-card-purchase {
+  display: inline-block;
+  margin-top: 8px;
+  color: var(--sumi);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 768px) {
+  .store-purchase-guide { padding: 10px 16px; gap: 6px; align-items: flex-start; flex-direction: column; }
+  .store-entry-link, .store-shipping-link { font-size: 12px; }
+}
