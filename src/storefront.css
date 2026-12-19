@@ -768,14 +768,17 @@ html[lang="es"] .oriori-services-grid .oriori-service-copy h3 {
 }
 
 /* Product discovery: keep the existing compact hero and washi storefront. */
+/* Every hero link: a 44px tap target, its text centred (the primary one sets the row's height). */
+.store-jump a {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
 .store-jump a.store-jump-primary {
   background: #f6f2ea;
   color: #1f1b18;
   border-color: #f6f2ea;
   font-weight: 600;
-  min-height: 44px;
-  display: inline-flex;
-  align-items: center;
 }
 .store-jump a.store-jump-primary:hover,
 .store-jump a.store-jump-primary:focus-visible {

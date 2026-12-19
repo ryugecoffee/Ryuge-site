@@ -186,7 +186,9 @@ export default function ProductsPage({ lang }) {
 
   const activeItem = slug ? resolveProduct(slug, products) : null;
   const itemPath = (item) => productPath(productUrlId(item), lang);
-  const zenEntry = listedEnma.find((item) => item.zenRoast && !item.isSoldOut && !item.comingSoon);
+  // The "start here" link only for a 禅の深煎り that can be bought now (the live stock, not only the product data).
+  const canBuy = (item) => ["available", "unmanaged"].includes(stockStatus(item));
+  const zenEntry = listedEnma.find((item) => item.zenRoast && canBuy(item));
   // Back to the list: the way the customer came (the list stays where it was), or the store page when the product's
   // address was opened directly.
   const closeItem = () => {
@@ -336,8 +338,8 @@ export default function ProductsPage({ lang }) {
                 key={item.id}
                 to={itemPath(item)}
                 state={{ fromList: true }}
-                onClick={() => trackProductSelect(item)}
                 className="products-enma-static-card enma-product-card"
+                onClick={() => trackProductSelect(item)}
               >
                 <div className="enma-card-photo">
                   <img src={item.image} alt={productName(item, lang)} loading="lazy" />
@@ -378,7 +380,7 @@ export default function ProductsPage({ lang }) {
                   <p className="enma-card-origin">{loc(item.process, lang)}</p>
                   {item.roast?.[lang] && <p className="enma-card-roast">{item.roast[lang]}{loc(item.roastPlanned, lang)}</p>}
                   {item.flavorNotes?.[lang] && <p className="enma-card-flavors">{item.flavorNotes[lang].join(" · ")}</p>}
-                  {!item.isSoldOut && ["available", "unmanaged"].includes(stockStatus(item)) && <span className="enma-card-purchase">{page.purchaseDetail} <span aria-hidden="true">→</span></span>}
+                  {canBuy(item) && <span className="enma-card-purchase">{page.purchaseDetail} <span aria-hidden="true">→</span></span>}
                 </div>
               </Link>
             ))}

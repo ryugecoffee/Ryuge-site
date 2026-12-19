@@ -29,6 +29,13 @@ test("GA4 reports on every shop host (ryuge.biz, www, coffee) and on no preview"
   for (const host of SHOP_HOSTS) assert.ok(re.test(host), host);
   for (const host of ["ryuge-site-git-x-ryugecoffees-projects.vercel.app", "localhost", "ryuge.biz.evil.example", "notryuge.biz"])
     assert.ok(!re.test(host), host);
+  // Staff pages (/admin, /internal) send nothing, on load (index.html) and on every event (analytics.js).
+  const staff = read("index.html").match(/var gaStaffPage = (\/.*\/)\.test\(location\.pathname\);/);
+  assert.ok(staff, "the staff-page check is in index.html");
+  const staffRe = new RegExp(staff[1].slice(1, -1));
+  for (const p of ["/admin", "/admin/", "/admin/shipping", "/internal", "/internal/x"]) assert.ok(staffRe.test(p), p);
+  for (const p of ["/", "/products", "/products/enma-zen", "/en/products", "/administrator", "/shipping"]) assert.ok(!staffRe.test(p), p);
+  assert.match(read("src", "lib", "analytics.js"), new RegExp(staff[1].replace(/[\\/^$.*+?()[\]{}|]/g, "\\$&")));
 });
 
 test("payments, webhooks and customer links do not depend on the host the shop was opened on", () => {
