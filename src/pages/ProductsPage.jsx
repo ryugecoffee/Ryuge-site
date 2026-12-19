@@ -12,7 +12,7 @@ import { INVENTORY_MANAGED_SKUS, stockStatusOf, needsRecheck } from "../lib/sale
 import { applyProductSettings, cleanProductSettings } from "../lib/productSettings";
 
 import { updateProductJsonLd } from "../lib/seo";
-import { trackViewItem } from "../lib/analytics";
+import { trackViewItem, trackProductSelect, trackStoreCta } from "../lib/analytics";
 import { homePath, productPath, productUrlId, resolveProduct } from "../lib/productRoutes";
 import { HOME_TEXT, productName } from "../lib/productSeo";
 
@@ -23,6 +23,10 @@ const PAGE_TEXT = {
   ja: {
     jumpLabel: "商品のご案内",
     jumpCoffee: "珈琲豆",
+    buyCoffee: "珈琲豆を購入する",
+    shippingNote: "珈琲豆1〜2袋は国内送料 全国一律 ¥250",
+    purchaseDetail: "詳細・購入",
+    startHere: "初めての一杯に",
     jumpTea: "日本茶",
     jumpOriori: "折々",
     jumpSubscription: "定期便",
@@ -33,6 +37,10 @@ const PAGE_TEXT = {
   en: {
     jumpLabel: "Shop by category",
     jumpCoffee: "Coffee",
+    buyCoffee: "Shop coffee beans",
+    shippingNote: "Shipping for 1–2 bags: ¥250 anywhere in Japan",
+    purchaseDetail: "Details & purchase",
+    startHere: "Start here",
     jumpTea: "Japanese Tea",
     jumpOriori: "Oriori",
     jumpSubscription: "Subscription",
@@ -43,6 +51,10 @@ const PAGE_TEXT = {
   es: {
     jumpLabel: "Categorías",
     jumpCoffee: "Café",
+    buyCoffee: "Comprar café en grano",
+    shippingNote: "Envío de 1–2 bolsas: ¥250 a todo Japón",
+    purchaseDetail: "Ver y comprar",
+    startHere: "Para empezar",
     jumpTea: "Té japonés",
     jumpOriori: "Oriori",
     jumpSubscription: "Suscripción",
@@ -174,6 +186,7 @@ export default function ProductsPage({ lang }) {
 
   const activeItem = slug ? resolveProduct(slug, products) : null;
   const itemPath = (item) => productPath(productUrlId(item), lang);
+  const zenEntry = listedEnma.find((item) => item.zenRoast && !item.isSoldOut && !item.comingSoon);
   // Back to the list: the way the customer came (the list stays where it was), or the store page when the product's
   // address was opened directly.
   const closeItem = () => {
@@ -287,7 +300,7 @@ export default function ProductsPage({ lang }) {
             <h1 className="store-hero-title">{(HOME_TEXT[lang] || HOME_TEXT.ja).heading}</h1>
             <p className="store-hero-text">{(HOME_TEXT[lang] || HOME_TEXT.ja).subheading}</p>
             <nav className="store-jump" aria-label={page.jumpLabel}>
-              <a href="#enma">{page.jumpCoffee}</a>
+              <a className="store-jump-primary" href="#enma" onClick={() => trackStoreCta("hero_coffee")}>{page.buyCoffee}</a>
               {activeWoodbox.length > 0 && <a href="#woodbox">{page.jumpTea}</a>}
               <a href="#oriori">{page.jumpOriori}</a>
               <a href="#subscription">{page.jumpSubscription}</a>
@@ -295,6 +308,16 @@ export default function ProductsPage({ lang }) {
             </nav>
           </div>
         </section>
+
+        <div className="store-purchase-guide">
+          {zenEntry && (
+            <Link className="store-entry-link" to={itemPath(zenEntry)} state={{ fromList: true }} onClick={() => trackStoreCta("zen_entry")}>
+              <span>{page.startHere}</span>
+              <strong>{productName(zenEntry, lang)} · {zenEntry.price} / {loc(zenEntry.weight, lang)} <span aria-hidden="true">→</span></strong>
+            </Link>
+          )}
+          <Link className="store-shipping-link" to="/shipping" onClick={() => trackStoreCta("shipping_info")}>{page.shippingNote} <span aria-hidden="true">→</span></Link>
+        </div>
 
         <section className="products-showcase-section products-enma-section" id="enma">
           <div
@@ -313,6 +336,7 @@ export default function ProductsPage({ lang }) {
                 key={item.id}
                 to={itemPath(item)}
                 state={{ fromList: true }}
+                onClick={() => trackProductSelect(item)}
                 className="products-enma-static-card enma-product-card"
               >
                 <div className="enma-card-photo">
@@ -354,6 +378,7 @@ export default function ProductsPage({ lang }) {
                   <p className="enma-card-origin">{loc(item.process, lang)}</p>
                   {item.roast?.[lang] && <p className="enma-card-roast">{item.roast[lang]}{loc(item.roastPlanned, lang)}</p>}
                   {item.flavorNotes?.[lang] && <p className="enma-card-flavors">{item.flavorNotes[lang].join(" · ")}</p>}
+                  {!item.isSoldOut && ["available", "unmanaged"].includes(stockStatus(item)) && <span className="enma-card-purchase">{page.purchaseDetail} <span aria-hidden="true">→</span></span>}
                 </div>
               </Link>
             ))}
