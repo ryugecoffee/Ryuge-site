@@ -2,7 +2,8 @@ import { PRODUCT_DATA } from "../productData";
 
 /** gtag が利用可能か確認する */
 function isGtagAvailable() {
-  return typeof window !== "undefined" && typeof window.gtag === "function";
+  return typeof window !== "undefined" && typeof window.gtag === "function"
+    && !/^\/(?:admin|internal)(?:\/|$)/.test(window.location?.pathname || "");
 }
 
 // GA4 の商品名は表示言語によらず、商品データの日本語名にそろえる（言語ごとに別商品として集計されないように）。
@@ -81,6 +82,20 @@ export function trackViewItem(product) {
       },
     ],
   });
+}
+
+// Explicit selection from the coffee list, distinct from a product detail view.
+export function trackProductSelect(product) {
+  if (!isGtagAvailable()) return;
+  window.gtag("event", "select_item", {
+    item_list_id: "enma", item_list_name: "ENMA coffee",
+    items: toGa4Items([{ ...product, price: product.priceNumber ?? 0 }]),
+  });
+}
+
+export function trackStoreCta(placement) {
+  if (!isGtagAvailable()) return;
+  window.gtag("event", "store_cta_click", { placement });
 }
 
 // ──────────────────────────────────────
